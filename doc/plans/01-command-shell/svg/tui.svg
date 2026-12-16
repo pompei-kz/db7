@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="470" viewBox="0 0 800 470" role="img" aria-labelledby="title description">
+  <title id="title">Макет терминального клиента db7</title>
+  <desc id="description">Терминальный экран с меню «Главная» и «Выход», сообщением «Подключений нет» и подсказкой по клавишам.</desc>
+  <rect width="800" height="470" fill="#10151c"/>
+  <g font-family="DejaVu Sans Mono, monospace" font-size="18" fill="#d9e2ee">
+    <text x="24" y="41" fill="#82e1cc" font-weight="bold">db7 tui</text>
+    <path d="M24 58H776" stroke="#445268"/>
+    <rect x="24" y="82" width="203" height="316" fill="none" stroke="#445268"/>
+    <rect x="243" y="82" width="533" height="316" fill="none" stroke="#445268"/>
+    <text x="38" y="114" fill="#aab8cb">Меню</text>
+    <rect x="36" y="131" width="179" height="32" fill="#82e1cc"/>
+    <text x="46" y="153" fill="#10151c" font-weight="bold">› Главная</text>
+    <text x="67" y="188">Выход</text>
+    <text x="261" y="114" fill="#aab8cb">Главная</text>
+    <text x="261" y="157">Подключений нет</text>
+    <path d="M24 416H776" stroke="#445268"/>
+    <text x="24" y="446" fill="#aab8cb" font-size="15">↑ ↓ Выбор     Enter Открыть     q / Ctrl+C Выход</text>
+  </g>
+</svg>
