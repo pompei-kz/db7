@@ -1,0 +1,39 @@
+use std::{
+  error::Error,
+  io::{self, Write},
+  sync::mpsc::{self, RecvTimeoutError},
+  thread,
+  time::Duration,
+};
+
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(3);
+
+pub fn run(output: &mut (impl Write + Send)) -> Result<(), Box<dyn Error>> {
+  let (stop, shutdown) = mpsc::channel();
+  ctrlc::set_handler(move || {
+    let _ = stop.send(());
+  })?;
+
+  thread::scope(|scope| {
+    scope
+      .spawn(|| heartbeat(output, shutdown))
+      .join()
+      .map_err(|_| io::Error::other("Поток сервера аварийно завершился."))?
+  })?;
+
+  writeln!(output, "Сервер db7 завершает работу.")?;
+  output.flush()?;
+  Ok(())
+}
+
+fn heartbeat(output: &mut impl Write, shutdown: mpsc::Receiver<()>) -> io::Result<()> {
+  writeln!(output, "Сервер db7 запущен.")?;
+  output.flush()?;
+
+  while let Err(RecvTimeoutError::Timeout) = shutdown.recv_timeout(HEARTBEAT_INTERVAL) {
+    writeln!(output, "Сервер db7 работает.")?;
+    output.flush()?;
+  }
+
+  Ok(())
+}
