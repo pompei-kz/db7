@@ -6,11 +6,52 @@
 
 | Имя файла | Пример | Содержимое |
 | --- | --- | --- |
-| `<id>.meta` | `75.meta` | Бинарные метаданные. Содержат размер сегмента в байтах (`segment_size_bytes`), количество сегментов на файл (`segment_count_on_file`), вид хранимых данных (например, физическая таблица) и другие метаданные линии. |
+| `<id>.meta` | `75.meta` | Бинарные метаданные. Содержат тип структуры данных (`struct_type`), размер сегмента в байтах (`segment_size_bytes`), количество сегментов на файл (`segment_count_on_file`) и другие метаданные линии. |
 | `<id>.struct` | `75.struct` | Детальная структура хранимых данных, например структура физической таблицы. |
 | `<id>.<номер>` | `75.0`, `75.1` | Сегменты данных. Часть имени после точки — порядковый номер файла, начиная с `0`. Первый файл хранит первые `segment_count_on_file` сегментов, второй — следующие `segment_count_on_file` сегментов, и так далее. |
 
 Некоторые структуры хранения могут использовать дополнительные файлы с тем же префиксом.
+
+## Метаданные `<id>.meta` в Rust
+
+Фиксированная часть файла занимает 10 байт. Все числа хранятся в формате little-endian.
+
+| Смещение в байтах | Размер в байтах | Поле |
+| --- | --- | --- |
+| 0 | 2 | `struct_type` |
+| 2 | 4 | `segment_size_bytes` |
+| 6 | 4 | `segment_count_on_file` |
+
+Типы `U16` и `U32` из `zerocopy::byteorder::little_endian` задают порядок байтов и имеют выравнивание в один байт. Для примера нужна зависимость `zerocopy = { version = "0.8", features = ["derive"] }`.
+
+```rust
+use zerocopy::byteorder::little_endian::{U16, U32};
+use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
+
+#[derive(FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
+#[repr(C)]
+pub struct DataLineMeta {
+    pub struct_type: U16,
+    pub segment_size_bytes: U32,
+    pub segment_count_on_file: U32,
+}
+
+pub const STRUCT_TYPE_PHYSICAL_TABLE: u16 = 1;
+
+impl DataLineMeta {
+    pub const BYTE_LEN: usize = 10;
+}
+
+const _: () = assert!(std::mem::size_of::<DataLineMeta>() == DataLineMeta::BYTE_LEN);
+```
+
+`struct_type` — 16-битный числовой код структуры данных. Для физической таблицы код равен `1`. В такой линии с параметрами по умолчанию поля имеют значения `1`, `8192` и `131_072` соответственно.
+
+Загрузите первые `DataLineMeta::BYTE_LEN` байт через `Read::read_exact` и передайте буфер в `DataLineMeta::ref_from_bytes(&buffer)`. Метод проверяет размер буфера и возвращает ссылку на его содержимое без копирования. Вызов `meta.struct_type.get()` возвращает обычный `u16`, а `meta.segment_size_bytes.get()` и `meta.segment_count_on_file.get()` возвращают `u32`. Значения полей проверяются при использовании метаданных.
+
+При записи создайте поля вызовами `U16::new` и `U32::new` либо обновите их через `set`. Метод `as_bytes()` возвращает байты для записи в файл.
+
+## Параметры сегментов
 
 - Размер сегмента по умолчанию — 8 КиБ. Допустимые размеры — 1, 2, 4, 8, 16, 32, 64, 128, 256 и 512 КиБ, а также 1 МиБ.
 - По умолчанию `segment_count_on_file` равен `1 ГиБ / segment_size_bytes` при выражении 1 ГиБ в байтах. При размере сегмента 8 КиБ это 131 072 сегмента на файл.
