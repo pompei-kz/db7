@@ -30,7 +30,7 @@
 
 ## П3.2 Метаданные `<id>.meta` в Rust
 
-Фиксированная часть файла занимает 13 байт. Многобайтовые числа в ней хранятся в little-endian.
+Фиксированная часть файла занимает 15 байт. Многобайтовые числа в ней хранятся в little-endian.
 
 <a name="Т3.2.1"></a>
 
@@ -43,6 +43,7 @@
 | 6 | 4 | `segment_count_on_file` | Количество сегментов, отведённых на один файл сегментов. |
 | 10 | 1 | `data_byte_order` | Порядок байтов для явно указанных полей или блоков пользовательских данных. `0` — little-endian, `1` — big-endian. |
 | 11 | 2 | `segment_header_size_bytes` | Размер заголовка сегмента в байтах, фиксированный для данного типа структуры хранения. |
+| 13 | 2 | `names_encoding` | Код кодировки имён по [Т3.5.2.1](data-line-physical-table.md#Т3.5.2.1). По умолчанию `1` (UTF-8). |
 
 Типы `U16` и `U32` из `zerocopy::byteorder::little_endian` задают порядок байтов и имеют выравнивание в один байт. Для примера нужна зависимость `zerocopy = { version = "0.8", features = ["derive"] }`.
 
@@ -58,6 +59,7 @@ pub struct DataLineMeta {
     pub segment_count_on_file: U32,
     pub data_byte_order: u8,
     pub segment_header_size_bytes: U16,
+    pub names_encoding: U16,
 }
 
 pub const STRUCT_TYPE_PHYSICAL_TABLE: u16 = 1;
@@ -70,13 +72,13 @@ pub const NATIVE_DATA_BYTE_ORDER: u8 = DATA_BYTE_ORDER_LITTLE_ENDIAN;
 pub const NATIVE_DATA_BYTE_ORDER: u8 = DATA_BYTE_ORDER_BIG_ENDIAN;
 
 impl DataLineMeta {
-    pub const BYTE_LEN: usize = 13;
+    pub const BYTE_LEN: usize = 15;
 }
 
 const _: () = assert!(std::mem::size_of::<DataLineMeta>() == DataLineMeta::BYTE_LEN);
 ```
 
-`struct_type` — 16-битный числовой код структуры данных. Для физической таблицы код равен `1`. В такой линии с параметрами по умолчанию поля имеют значения `1`, `8192` и `131_072` соответственно.
+`struct_type` — 16-битный числовой код структуры данных. Для [физической таблицы](data-line-physical-table.md#П3.5) код равен `1`. В такой линии с параметрами по умолчанию поля имеют значения `1`, `8192` и `131_072` соответственно.
 
 `segment_header_size_bytes` хранит фиксированный размер заголовка сегмента в байтах. Размер определяется типом структуры хранения (`struct_type`) и одинаков для всех сегментов и линий этого типа. У разных типов размеры заголовков могут различаться.
 
