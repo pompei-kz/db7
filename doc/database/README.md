@@ -5,3 +5,4 @@
 - [П2 Глоссарий](glossary.md#П2)
 - [П3 Формат линии данных](storage/data-line.md#П3)
   - [П3.5 Физическая таблица](storage/data-line-physical-table.md#П3.5)
+- [П4 Справочники](dict.md#П4)
