@@ -46,6 +46,7 @@
 | 6 | `FIX_POINT_TEN` | Десятичное число с фиксированной точкой. Раскладка параметров описана в [Т3.5.3.6.1](data-line-physical-table-col-types.md#Т3.5.3.6.1). |
 | 7 | `BOOL` | Логическое значение `YES` или `NO`. Представление описано в [П3.5.3.7](data-line-physical-table-col-types.md#П3.5.3.7). |
 | 8 | `DATE` | Календарная дата. Представление описано в [П3.5.3.8](data-line-physical-table-col-types.md#П3.5.3.8). |
+| 9 | `DATE_TIME_UTC` | Дата и время в UTC с точностью до микросекунды. Представление описано в [П3.5.3.9](data-line-physical-table-col-types.md#П3.5.3.9). |
 
 <a name="П3.5.4"></a>
 
