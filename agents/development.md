@@ -8,4 +8,4 @@
 
 ## Coding Style and Testing
 
-Use rustfmt's default four-space indentation, `snake_case` for modules and functions, and `UpperCamelCase` for types. Place unit tests in a `#[cfg(test)]` module beside the code they cover. Use descriptive test names, such as `rejects_empty_input`. Add a regression test when fixing behavior the suite does not cover.
+Use rustfmt's default four-space indentation, `snake_case` for modules and functions, and `UpperCamelCase` for types. Put all tests in separate files named `<tested_file_stem>_tst.rs`. For example, tests for `segment.rs` go in `segment_tst.rs`. Keep unit test files beside the code they cover and declare their modules under `#[cfg(test)]`. Place integration test files in the package's `tests/` directory. Use descriptive test names, such as `rejects_empty_input`. Add a regression test when fixing behavior the suite does not cover.
