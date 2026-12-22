@@ -1,0 +1,122 @@
+use std::{
+  collections::{BTreeMap, HashSet},
+  fs::{self, File, OpenOptions},
+  io::{self, Read, Seek, SeekFrom, Write},
+  path::Path,
+};
+
+use crate::{
+  DataLineMeta, SegmentHeader, SegmentIndex, SegmentState,
+  segment::{index_width, invalid},
+};
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SetState {
+  pub(crate) head: Option<SegmentIndex>,
+  pub(crate) count: u64,
+}
+
+pub(crate) fn file_indices(directory: &Path, prefix: &str) -> io::Result<Vec<u64>> {
+  let mut files: Vec<u64> = Vec::new();
+
+  for entry in fs::read_dir(directory)? {
+    let name: std::ffi::OsString = entry?.file_name();
+    let Some(suffix): Option<&str> = name.to_str().and_then(|name| name.strip_prefix(prefix))
+    else {
+      continue;
+    };
+    if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+      continue;
+    }
+    let index: u64 = suffix
+      .parse::<u64>()
+      .map_err(|_| invalid("invalid segment file index"))?;
+    if suffix != index.to_string() {
+      return Err(invalid("segment file index is not canonical"));
+    }
+    files.push(index);
+  }
+  files.sort_unstable();
+  if files.iter().enumerate().any(|(i, &file)| file != i as u64) {
+    return Err(invalid("gap in segment file numbering"));
+  }
+  Ok(files)
+}
+
+pub(crate) fn scan(
+  directory: &Path,
+  prefix: &str,
+  meta: DataLineMeta,
+  head: Option<SegmentIndex>,
+) -> io::Result<SetState> {
+  let files: Vec<u64> = file_indices(directory, prefix)?;
+  let size: u64 = u64::from(meta.segment_size_bytes);
+  let per_file: u64 = u64::from(meta.segment_count_on_file);
+  let width: usize = index_width(size as usize);
+  let mut header_bytes: Vec<u8> = vec![0; usize::from(meta.segment_header_size_bytes)];
+  let mut free: BTreeMap<u64, Option<SegmentIndex>> = BTreeMap::new();
+  let mut count: u64 = 0u64;
+
+  for file_index in &files {
+    let mut file: File = File::open(directory.join(format!("{prefix}{file_index}")))?;
+    let file_size: u64 = file.metadata()?.len();
+    let segments: u64 = file_size / size;
+    if !file_size.is_multiple_of(size)
+      || segments > per_file
+      || (Some(file_index) != files.last() && segments != per_file)
+    {
+      return Err(invalid("invalid segment file length"));
+    }
+    for slot in 0..segments {
+      file.seek(SeekFrom::Start(slot * size))?;
+      file.read_exact(&mut header_bytes)?;
+      if let SegmentState::Free { next_free_segment } =
+        SegmentHeader::decode(&header_bytes, width)?.state
+      {
+        free.insert(count, next_free_segment);
+      }
+      count = count
+        .checked_add(1)
+        .ok_or_else(|| invalid("segment count overflow"))?;
+    }
+  }
+
+  let head: Option<SegmentIndex> = if valid_chain(head, &free) {
+    head
+  } else {
+    let mut rebuilt_head: Option<SegmentIndex> = None;
+    for index in free.keys().copied() {
+      let mut file: File = OpenOptions::new()
+        .write(true)
+        .open(directory.join(format!("{prefix}{}", index / per_file)))?;
+      file.seek(SeekFrom::Start((index % per_file) * size))?;
+      SegmentHeader {
+        state: SegmentState::Free {
+          next_free_segment: rebuilt_head,
+        },
+        tuple_count: 0,
+      }
+      .write(&mut header_bytes, width);
+      file.write_all(&header_bytes)?;
+      file.sync_data()?;
+      rebuilt_head = Some(SegmentIndex(index));
+    }
+    rebuilt_head
+  };
+  Ok(SetState { head, count })
+}
+
+fn valid_chain(head: Option<SegmentIndex>, free: &BTreeMap<u64, Option<SegmentIndex>>) -> bool {
+  let mut visited: HashSet<u64> = HashSet::new();
+  let mut next: Option<SegmentIndex> = head;
+  while let Some(index) = next {
+    if !visited.insert(index.0) {
+      return false;
+    }
+    let Some(link): Option<&Option<SegmentIndex>> = free.get(&index.0) else {
+      return false;
+    };
+    next = *link;
+  }
+  visited.len() == free.len()
+}
