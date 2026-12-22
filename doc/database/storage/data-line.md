@@ -45,6 +45,8 @@
 | 10 | 1 | `data_byte_order` | Порядок байтов для явно указанных полей или блоков пользовательских данных. `0` — little-endian, `1` — big-endian. |
 | 11 | 2 | `segment_header_size_bytes` | Размер заголовка сегмента в байтах, фиксированный для данного типа структуры хранения. |
 
+За общим префиксом могут следовать поля конкретного типа линии. Для физической таблицы это [головы списков свободных сегментов](data-line-physical-table.md#Т3.5.6.1).
+
 Типы `U16` и `U32` из `zerocopy::byteorder::little_endian` задают порядок байтов и имеют выравнивание в один байт. Для примера нужна зависимость `zerocopy = { version = "0.8", features = ["derive"] }`.
 
 ```rust
@@ -162,7 +164,7 @@ pub struct TupleRef24 {
 
 impl TupleRef24 {
     pub fn offset_bytes(&self) -> u32 {
-        let [b0, b1, b2] = self.offset_bytes;
+        let [b0, b1, b2]: [u8; 3] = self.offset_bytes;
         u32::from_le_bytes([b0, b1, b2, 0])
     }
 }
