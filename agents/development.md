@@ -2,10 +2,26 @@
 
 - `cargo run` builds and runs the application locally.
 - `cargo build` compiles a debug executable. Use `cargo build --release` for an optimized build.
-- `cargo test` runs the test suite. Use `cargo test <name>` to filter by test name.
-- `cargo fmt --check` verifies formatting. Run `cargo fmt` to apply it.
-- `cargo clippy --all-targets` lints application and test code.
+- `cargo test --workspace` runs tests for all packages. Use `cargo test --workspace <name>` to filter by test name.
+- `cargo fmt --all --check` verifies workspace formatting. Run `cargo fmt --all` to apply it.
+- `cargo clippy --workspace --all-targets` lints crate and test code across the workspace.
 
 ## Coding Style and Testing
 
-Use rustfmt's default four-space indentation, `snake_case` for modules and functions, and `UpperCamelCase` for types. Put all tests in separate files named `<tested_file_stem>_tst.rs`. For example, tests for `segment.rs` go in `segment_tst.rs`. Keep unit test files beside the code they cover and declare their modules under `#[cfg(test)]`. Place integration test files in the package's `tests/` directory. Use descriptive test names, such as `rejects_empty_input`. Add a regression test when fixing behavior the suite does not cover.
+Use the indentation configured in `rustfmt.toml`, `snake_case` for modules and functions, and `UpperCamelCase` for types.
+
+Give every local `let` binding an explicit type. For destructuring, annotate the type of the whole pattern. Bindings in `for`, `match`, `if let`, and `while let` take their types from the expression because Rust does not allow type annotations on those patterns.
+
+Put all tests in separate files named `<tested_file_stem>_aatst.rs`. For example, tests for `segment.rs` go in `segment_aatst.rs`. Keep unit test files beside the code they cover and declare their modules with `#[cfg(test)]` and `#[path = "segment_aatst.rs"]` using the actual filename. Place integration test files in the package's `tests/` directory. Use descriptive test names, such as `rejects_empty_input`. Add a regression test when fixing behavior the suite does not cover.
+
+Structure each test in three phases. Prepare the initial state, call the logic under test, then check the result. Put two consecutive lines containing only `//` immediately before the call block and two immediately after it.
+
+```rust
+let input: &[u8] = b"";
+//
+//
+let result: bool = input.is_empty();
+//
+//
+assert!(result);
+```
