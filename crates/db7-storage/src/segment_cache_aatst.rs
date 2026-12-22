@@ -1,0 +1,176 @@
+use super::*;
+use std::{fs, time::Duration};
+use tokio::time::timeout;
+
+fn key(path: PathBuf, offset: u64) -> SegmentKey {
+  SegmentKey {
+    line: 0,
+    path,
+    offset,
+  }
+}
+
+#[tokio::test]
+async fn concurrent_requests_share_a_slot_and_wait_for_budget() -> io::Result<()> {
+  let directory: tempfile::TempDir = tempfile::tempdir()?;
+  let path: PathBuf = directory.path().join("segments");
+  fs::write(&path, [1, 2, 3, 4, 5, 6, 7, 8])?;
+  let owner: Arc<File> = Arc::new(File::open(&path)?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(4));
+  let first: SegmentKey = key(path.clone(), 0);
+  let second: SegmentKey = key(path, 4);
+
+  //
+  //
+  let (one, two): (io::Result<Pin>, io::Result<Pin>) =
+    tokio::join!(cache.get(&first, 4, &owner), cache.get(&first, 4, &owner));
+  let one: Pin = one?;
+  let two: Pin = two?;
+  let shared_slot: bool = Arc::ptr_eq(one.slot.as_ref().unwrap(), two.slot.as_ref().unwrap());
+  let pinned_bytes: usize = cache.bytes_in_use();
+  let waiting: bool = timeout(Duration::from_millis(20), cache.get(&second, 4, &owner))
+    .await
+    .is_err();
+  drop((one, two));
+  let pin: Pin = timeout(Duration::from_secs(2), cache.get(&second, 4, &owner))
+    .await
+    .map_err(io::Error::other)??;
+  let loaded: Vec<u8> = pin.read(|bytes| bytes.to_vec()).await;
+  //
+  //
+
+  assert!(shared_slot);
+  assert_eq!(pinned_bytes, 4);
+  assert!(waiting);
+  assert_eq!(loaded, [5, 6, 7, 8]);
+  assert_eq!(cache.bytes_in_use(), 4);
+  Ok(())
+}
+
+#[tokio::test]
+async fn evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io::Result<()> {
+  let directory: tempfile::TempDir = tempfile::tempdir()?;
+  let path: PathBuf = directory.path().join("segments");
+  fs::write(&path, [0; 12])?;
+  let owner: Arc<File> = Arc::new(File::open(&path)?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(8));
+  let first: SegmentKey = key(path.clone(), 0);
+  let second: SegmentKey = key(path.clone(), 4);
+  let third: SegmentKey = key(path.clone(), 8);
+  for _ in 0..4 {
+    drop(cache.get(&first, 4, &owner).await?);
+  }
+  cache
+    .get(&second, 4, &owner)
+    .await?
+    .modify(|bytes| bytes.copy_from_slice(&[7; 4]))
+    .await;
+  //
+  //
+  drop(cache.get(&third, 4, &owner).await?);
+  //
+  //
+  assert!(cache.index().entries.contains_key(&first));
+  assert!(!cache.index().entries.contains_key(&second));
+  assert_eq!(fs::read(path)?, [0, 0, 0, 0, 7, 7, 7, 7, 0, 0, 0, 0]);
+  Ok(())
+}
+
+#[tokio::test]
+async fn errors_keep_dirty_slots_and_failed_reads_release_their_reservation() -> io::Result<()> {
+  let directory: tempfile::TempDir = tempfile::tempdir()?;
+  let path: PathBuf = directory.path().join("segments");
+  fs::write(&path, [0; 8])?;
+  let owner: Arc<File> = Arc::new(File::open(&path)?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(4));
+  let first: SegmentKey = key(path.clone(), 0);
+  let second: SegmentKey = key(path.clone(), 4);
+  let beyond_end: SegmentKey = key(path.clone(), 8);
+  let moved: PathBuf = directory.path().join("moved");
+
+  //
+  //
+  let failed_read: Option<io::Error> = cache.get(&beyond_end, 4, &owner).await.err();
+  let bytes_after_failed_read: usize = cache.bytes_in_use();
+  cache
+    .get(&first, 4, &owner)
+    .await?
+    .modify(|bytes| bytes.fill(9))
+    .await;
+  fs::rename(&path, &moved)?;
+  let failed_eviction: Option<io::Error> = cache.get(&second, 4, &owner).await.err();
+  let pin: Pin = cache.get(&first, 4, &owner).await?;
+  let still_dirty: bool = pin.slot.as_ref().unwrap().data.read().await.dirty;
+  drop(pin);
+  fs::rename(moved, &path)?;
+  drop(cache.get(&second, 4, &owner).await?);
+  //
+  //
+
+  assert!(failed_read.is_some());
+  assert_eq!(bytes_after_failed_read, 0);
+  assert!(failed_eviction.is_some());
+  assert!(still_dirty);
+  assert_eq!(fs::read(path)?, [9, 9, 9, 9, 0, 0, 0, 0]);
+  Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_operations_release_reservations_and_restore_eviction_candidates()
+-> io::Result<()> {
+  let directory: tempfile::TempDir = tempfile::tempdir()?;
+  let path: PathBuf = directory.path().join("segments");
+  fs::write(&path, [0; 8])?;
+  let owner: Arc<File> = Arc::new(File::open(&path)?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(4));
+  let first: SegmentKey = key(path.clone(), 0);
+  let second: SegmentKey = key(path, 4);
+  //
+  //
+  let cancelled_load: Request = cache.request(&first, 4);
+  let was_loading: bool = matches!(&cancelled_load, Request::Load(_));
+  drop(cancelled_load);
+  let reserved_after_cancel: usize = cache.bytes_in_use();
+  let pin: Pin = cache.get(&first, 4, &owner).await?;
+  pin.modify(|bytes| bytes.fill(3)).await;
+  drop(pin);
+  let cancelled_eviction: Request = cache.request(&second, 4);
+  let was_evicting: bool = matches!(&cancelled_eviction, Request::Evict(_));
+  drop(cancelled_eviction);
+  let pin: Pin = cache.get(&first, 4, &owner).await?;
+  let still_dirty: bool = pin.slot.as_ref().unwrap().data.read().await.dirty;
+  drop(pin);
+  let loaded: io::Result<Pin> = timeout(Duration::from_secs(2), cache.get(&second, 4, &owner))
+    .await
+    .map_err(io::Error::other)?;
+  //
+  //
+  assert!(was_loading);
+  assert_eq!(reserved_after_cancel, 0);
+  assert!(was_evicting);
+  assert!(still_dirty);
+  assert!(loaded.is_ok());
+  Ok(())
+}
+
+#[tokio::test]
+async fn evicts_the_oldest_slot_when_access_counts_match() -> io::Result<()> {
+  let directory: tempfile::TempDir = tempfile::tempdir()?;
+  let path: PathBuf = directory.path().join("segments");
+  fs::write(&path, [0; 12])?;
+  let owner: Arc<File> = Arc::new(File::open(&path)?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(8));
+  let older: SegmentKey = key(path.clone(), 0);
+  let newer: SegmentKey = key(path.clone(), 4);
+  let incoming: SegmentKey = key(path, 8);
+  drop(cache.get(&older, 4, &owner).await?);
+  drop(cache.get(&newer, 4, &owner).await?);
+  //
+  //
+  drop(cache.get(&incoming, 4, &owner).await?);
+  //
+  //
+  assert!(!cache.index().entries.contains_key(&older));
+  assert!(cache.index().entries.contains_key(&newer));
+  Ok(())
+}

@@ -510,3 +510,7 @@ fn sync_directory(directory: &Path) -> io::Result<()> {
   let _ = directory;
   Ok(())
 }
+
+#[cfg(test)]
+#[path = "data_line_aatst.rs"]
+mod tests;

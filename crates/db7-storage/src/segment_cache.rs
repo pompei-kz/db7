@@ -361,3 +361,7 @@ impl Drop for Pin {
     self.cache.changed.notify(usize::MAX);
   }
 }
+
+#[cfg(test)]
+#[path = "segment_cache_aatst.rs"]
+mod tests;
