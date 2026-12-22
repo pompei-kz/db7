@@ -9,7 +9,7 @@ use std::{
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(3);
 
 pub fn run(output: &mut (impl Write + Send)) -> Result<(), Box<dyn Error>> {
-  let (stop, shutdown) = mpsc::channel();
+  let (stop, shutdown): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
   ctrlc::set_handler(move || {
     let _ = stop.send(());
   })?;

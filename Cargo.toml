@@ -1,10 +1,18 @@
 [package]
 name = "db7"
+version.workspace = true
+edition.workspace = true
+
+[workspace]
+members = ["crates/db7-cli", "crates/db7-server", "crates/db7-storage", "crates/db7-tui"]
+resolver = "3"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-crossterm = "0.28"
-ctrlc = "3"
-ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
+db7-cli = { path = "crates/db7-cli" }
+db7-server = { path = "crates/db7-server" }
+db7-tui = { path = "crates/db7-tui" }

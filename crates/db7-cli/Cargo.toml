@@ -1,0 +1,4 @@
+[package]
+name = "db7-cli"
+version.workspace = true
+edition.workspace = true

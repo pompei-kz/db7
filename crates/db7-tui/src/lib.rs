@@ -9,7 +9,7 @@ use crossterm::{
 use ratatui::{
   Frame, Terminal,
   backend::CrosstermBackend,
-  layout::{Constraint, Layout},
+  layout::{Constraint, Layout, Rect},
   style::{Color, Style, Stylize},
   widgets::{Block, List, ListItem, ListState, Paragraph, Wrap},
 };
@@ -23,10 +23,11 @@ pub fn run() -> io::Result<()> {
   }
 
   enable_raw_mode()?;
-  let _restore_terminal = RestoreTerminal;
+  let _restore_terminal: RestoreTerminal = RestoreTerminal;
   execute!(io::stdout(), EnterAlternateScreen)?;
-  let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-  let mut selected = 0;
+  let mut terminal: Terminal<CrosstermBackend<io::Stdout>> =
+    Terminal::new(CrosstermBackend::new(io::stdout()))?;
+  let mut selected: usize = 0;
 
   loop {
     terminal.draw(|frame| draw(frame, selected))?;
@@ -47,13 +48,13 @@ pub fn run() -> io::Result<()> {
 }
 
 fn draw(frame: &mut Frame, selected: usize) {
-  let [header, body, footer] = Layout::vertical([
+  let [header, body, footer]: [Rect; 3] = Layout::vertical([
     Constraint::Length(2),
     Constraint::Min(0),
     Constraint::Length(2),
   ])
   .areas(frame.area());
-  let [menu, content] = if body.width < 48 {
+  let [menu, content]: [Rect; 2] = if body.width < 48 {
     Layout::vertical([Constraint::Length(4), Constraint::Min(0)]).areas(body)
   } else {
     Layout::horizontal([Constraint::Length(20), Constraint::Min(0)])
@@ -66,11 +67,11 @@ fn draw(frame: &mut Frame, selected: usize) {
     header,
   );
 
-  let list = List::new(MENU.map(ListItem::new))
+  let list: List<'_> = List::new(MENU.map(ListItem::new))
     .block(panel("Меню"))
     .highlight_symbol("› ")
     .highlight_style(Style::default().fg(Color::Black).bg(ACCENT).bold());
-  let mut state = ListState::default().with_selected(Some(selected));
+  let mut state: ListState = ListState::default().with_selected(Some(selected));
   frame.render_stateful_widget(list, menu, &mut state);
 
   frame.render_widget(

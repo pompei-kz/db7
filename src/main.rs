@@ -1,7 +1,4 @@
-mod cli;
 mod commands;
-mod server;
-mod tui;
 
 use std::{error::Error, io, process::ExitCode};
 
@@ -18,9 +15,9 @@ fn main() -> ExitCode {
 
 fn run(arguments: Arguments) -> Result<(), Box<dyn Error>> {
   match arguments.command {
-    Some(Command::Server) => server::run(&mut io::stdout()),
-    Some(Command::Cli) => Ok(cli::run(&mut io::stdout().lock())?),
-    Some(Command::Tui) => Ok(tui::run()?),
+    Some(Command::Server) => db7_server::run(&mut io::stdout()),
+    Some(Command::Cli) => Ok(db7_cli::run(&mut io::stdout().lock())?),
+    Some(Command::Tui) => Ok(db7_tui::run()?),
     None => Ok(Arguments::command().print_help()?),
   }
 }

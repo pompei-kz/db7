@@ -1,0 +1,13 @@
+[package]
+name = "db7-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+async-lock = "3"
+blocking = "1"
+event-listener = "5"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+tempfile = "3"
