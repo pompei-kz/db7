@@ -20,6 +20,7 @@ fn options() -> LineOptions {
 async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(2048, fs.clone()));
+
   let expected_structure: PathBuf = fs.directory().join("75.struct");
 
   //
@@ -58,15 +59,20 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
 
   assert_eq!(structure_path, expected_structure);
   assert_eq!(initial_head, None);
+
   assert_eq!(allocated, [0, 1, 2, 0, 1, 2].map(SegmentIndex));
   assert_eq!(data_size, 2048);
   assert_eq!(appendix_size, 1024);
+
   assert!(duplicate_release.is_err());
+
   assert_eq!(&meta[13..21], &2u64.to_le_bytes());
   assert_eq!(&meta[21..29], &1u64.to_le_bytes());
+
   assert_eq!(reused, [2, 1, 0].map(SegmentIndex));
   assert_eq!(data_size_after_reuse, 1024);
   assert_eq!(appendix_size_after_reuse, 2048);
+
   assert_eq!(extended, SegmentIndex(3));
   assert_eq!(data_size_after_extension, 2048);
   Ok(())
@@ -78,6 +84,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
   for size in [65_536, 131_072] {
     let fs: Arc<MemoryFileSystem> = Arc::default();
     let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(size, fs.clone()));
+
     let mut table: PhysicalTable = PhysicalTable::create(
       fs.directory(),
       75,
@@ -89,6 +96,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
     )
     .await?;
     let index: SegmentIndex = table.allocate_segment(Data).await?;
+
     let large: Vec<u8> = vec![7; size / 2 + 10];
     let oversized: Vec<u8> = vec![0; size];
 
@@ -113,6 +121,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
 
     assert!(release.is_err());
     assert!(oversized_write.is_err());
+
     assert_eq!(count, 3);
     assert_eq!(
       tuples.each_ref().map(|tuple: &Option<Vec<u8>>| tuple.as_deref()),
@@ -128,6 +137,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
 async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated_segments() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(1024, fs.clone()));
+
   let mut table: PhysicalTable = PhysicalTable::create(fs.directory(), 4, options(), cache.clone()).await?;
   for _ in 0..3 {
     table.allocate_segment(Data).await?;
@@ -141,6 +151,7 @@ async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated
   let mut meta: Vec<u8> = fs.read(&meta_path)?;
   meta[13..21].copy_from_slice(&0u64.to_le_bytes());
   fs.write(meta_path, meta)?;
+
   let file: PathBuf = fs.directory().join("4.0");
   let mut bytes: Vec<u8> = fs.read(&file)?;
   bytes[1..9].copy_from_slice(&0u64.to_le_bytes());
@@ -167,6 +178,7 @@ async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated
 async fn open__rejects_simultaneous_ownership_and_truncated_meta() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(1024, fs.clone()));
+
   let table: PhysicalTable = PhysicalTable::create(fs.directory(), 1, options(), cache.clone()).await?;
 
   //

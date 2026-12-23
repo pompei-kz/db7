@@ -15,6 +15,7 @@ async fn get__shares_slot_and_waits_for_budget() -> io::Result<()> {
   let path: PathBuf = fs.directory().join("segments");
   fs.write(&path, [1, 2, 3, 4, 5, 6, 7, 8])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
+
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(4, fs.clone()));
   let first: SegmentKey = key(path.clone(), 0);
   let second: SegmentKey = key(path, 4);
@@ -37,6 +38,7 @@ async fn get__shares_slot_and_waits_for_budget() -> io::Result<()> {
 
   assert!(shared_slot);
   assert_eq!(pinned_bytes, 4);
+
   assert!(waiting);
   assert_eq!(loaded, [5, 6, 7, 8]);
   assert_eq!(cache.bytes_in_use(), 4);
@@ -51,10 +53,12 @@ async fn get__evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io
   let path: PathBuf = fs.directory().join("segments");
   fs.write(&path, [0; 12])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
+
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(8, fs.clone()));
   let first: SegmentKey = key(path.clone(), 0);
   let second: SegmentKey = key(path.clone(), 4);
   let third: SegmentKey = key(path.clone(), 8);
+
   for _ in 0..4 {
     drop(cache.get(&first, 4, &owner).await?);
   }
@@ -72,6 +76,7 @@ async fn get__evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io
 
   assert!(cache.index().entries.contains_key(&first));
   assert!(!cache.index().entries.contains_key(&second));
+
   assert_eq!(fs.read(path)?, [0, 0, 0, 0, 7, 7, 7, 7, 0, 0, 0, 0]);
   Ok(())
 }
@@ -84,10 +89,12 @@ async fn get__keeps_dirty_slots_and_releases_failed_read_reservations() -> io::R
   let path: PathBuf = fs.directory().join("segments");
   fs.write(&path, [0; 8])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
+
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(4, fs.clone()));
   let first: SegmentKey = key(path.clone(), 0);
   let second: SegmentKey = key(path.clone(), 4);
   let beyond_end: SegmentKey = key(path.clone(), 8);
+
   let moved: PathBuf = fs.directory().join("moved");
 
   //
@@ -107,6 +114,7 @@ async fn get__keeps_dirty_slots_and_releases_failed_read_reservations() -> io::R
 
   assert!(failed_read.is_some());
   assert_eq!(bytes_after_failed_read, 0);
+
   assert!(failed_eviction.is_some());
   assert!(still_dirty);
   assert_eq!(fs.read(path)?, [9, 9, 9, 9, 0, 0, 0, 0]);
@@ -121,6 +129,7 @@ async fn request__releases_reservations_and_restores_candidates_when_cancelled()
   let path: PathBuf = fs.directory().join("segments");
   fs.write(&path, [0; 8])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
+
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(4, fs.clone()));
   let first: SegmentKey = key(path.clone(), 0);
   let second: SegmentKey = key(path, 4);
@@ -148,6 +157,7 @@ async fn request__releases_reservations_and_restores_candidates_when_cancelled()
 
   assert!(was_loading);
   assert_eq!(reserved_after_cancel, 0);
+
   assert!(was_evicting);
   assert!(still_dirty);
   assert!(loaded.is_ok());
@@ -160,35 +170,53 @@ async fn request__releases_reservations_and_restores_candidates_when_cancelled()
 async fn get__evicts_oldest_slot_when_access_counts_match() -> io::Result<()> {
   // Создаём отдельную файловую систему в памяти с каталогом для тестового файла.
   let fs: Arc<MemoryFileSystem> = Arc::default();
+
   // Собираем путь к файлу сегментов внутри временного каталога.
   let path: PathBuf = fs.directory().join("segments");
+
   // Записываем 12 нулевых байтов, по 4 байта на каждый из трёх сегментов.
   fs.write(&path, [0; 12])?;
+
   // Открываем файл для чтения и помещаем его в Arc для совместного владения.
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
-  // Создаём зеркало ёмкостью 8 байт, чтобы в него помещались только два сегмента.
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(8, fs.clone()));
+
+  // Задаём лимит памяти в 8 байт, чтобы в зеркало помещались только два сегмента по 4 байта.
+  let segment_memory_limit_bytes: usize = 8;
+  // Создаём зеркало с заданным лимитом памяти.
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(segment_memory_limit_bytes, fs.clone()));
+
   // Формируем ключ сегмента со смещением 0, который загрузим первым.
   let older: SegmentKey = key(path.clone(), 0);
+
   // Формируем ключ сегмента со смещением 4, который загрузим вторым.
   let newer: SegmentKey = key(path.clone(), 4);
   // Формируем ключ третьего сегмента со смещением 8.
   let incoming: SegmentKey = key(path, 8);
-  // Загружаем первый сегмент и освобождаем полученную ссылку, чтобы слот можно было вытеснить.
-  drop(cache.get(&older, 4, &owner).await?);
-  // Загружаем второй сегмент и также освобождаем ссылку. К каждому из двух сегментов обратились по одному разу.
-  drop(cache.get(&newer, 4, &owner).await?);
+
+  // Загружаем первый сегмент и сохраняем дескриптор закреплённого слота.
+  let older_pin: Pin = cache.get(&older, 4, &owner).await?;
+  // Загружаем второй сегмент. К каждому из двух сегментов теперь обратились по одному разу.
+  let newer_pin: Pin = cache.get(&newer, 4, &owner).await?;
+
+  // Освобождаем дескриптор, чтобы второй слот можно было вытеснить.
+  drop(newer_pin);
+  // Освобождаем дескриптор, чтобы первый слот тоже можно было вытеснить.
+  drop(older_pin);
 
   //
   //
-  drop(cache.get(&incoming, 4, &owner).await?); // Загружаем третий сегмент, вынуждая зеркало освободить один из двух слотов.
+  // Загружаем третий сегмент, вынуждая зеркало вытеснить один из двух слотов.
+  let incoming_pin: Pin = cache.get(&incoming, 4, &owner).await?;
+  drop(incoming_pin); // Освобождаем дескриптор загруженного сегмента.
   //
   //
 
   // Проверяем, что из индекса исчез сегмент, загруженный первым.
   assert!(!cache.index().entries.contains_key(&older));
+
   // Проверяем, что сегмент, загруженный вторым, остался в индексе.
   assert!(cache.index().entries.contains_key(&newer));
+
   // Завершаем тест успешно, если операции ввода-вывода и проверки прошли.
   Ok(())
 }

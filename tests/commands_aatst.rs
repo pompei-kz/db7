@@ -19,6 +19,7 @@ fn shows_general_help_with_commands_and_alias() {
   for output in outputs {
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
+
     let help: String = String::from_utf8(output.stdout).unwrap();
     for entry in expected_entries {
       assert!(help.contains(entry), "{entry} missing in {help}");
@@ -39,8 +40,10 @@ fn shows_help_for_each_command_and_resolves_server_alias() {
   //
 
   assert_eq!(outputs[1].stdout, alias.stdout);
+
   for (command, output) in commands.into_iter().zip(outputs) {
     assert!(output.status.success(), "{output:?}");
+
     let help: String = String::from_utf8(output.stdout).unwrap();
     assert!(help.contains(&format!("Usage: db7 {command}")), "{help}");
   }
@@ -66,6 +69,7 @@ fn rejects_unknown_commands_and_extra_arguments() {
 
   for (args, output) in cases.into_iter().zip(outputs) {
     assert_eq!(output.status.code(), Some(2), "{args:?}");
+
     assert!(output.stdout.is_empty(), "{args:?}");
     assert!(!output.stderr.is_empty(), "{args:?}");
   }
@@ -83,6 +87,7 @@ fn cli_prints_placeholder_and_exits() {
   //
 
   assert!(output.status.success());
+
   assert_eq!(output.stdout, "Клиент db7. Подключений нет.\n".as_bytes());
   assert!(output.stderr.is_empty());
 }
@@ -99,7 +104,9 @@ fn tui_requires_an_interactive_terminal() {
   //
 
   assert_eq!(output.status.code(), Some(1));
+
   assert!(output.stdout.is_empty());
+
   let error: String = String::from_utf8(output.stderr).unwrap();
   assert!(error.contains("нужен интерактивный терминал"), "{error}");
 }

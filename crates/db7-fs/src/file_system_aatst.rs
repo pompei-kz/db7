@@ -9,6 +9,7 @@ fn writes_and_reads_real_file_at_offsets() -> io::Result<()> {
   let file_system: OsFileSystem = OsFileSystem;
   let path: PathBuf = directory.path().join("segments");
   let file: Box<dyn StorageFile> = file_system.open(&path, FileMode::CreateNew)?;
+
   let mut bytes: [u8; 4] = [0; 4];
 
   //
@@ -27,8 +28,9 @@ fn writes_and_reads_real_file_at_offsets() -> io::Result<()> {
 
   assert_eq!(reopened.size_bytes()?, 6);
   assert_eq!(&bytes, b"\0abc");
-  assert_eq!(end_of_file.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
   assert_eq!(fs::read(path)?, b"\0\0abc\0");
+
+  assert_eq!(end_of_file.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
   Ok(())
 }
 
@@ -39,6 +41,7 @@ fn read_dir_names__returns_immediate_entry_names() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let file_system: OsFileSystem = OsFileSystem;
   fs::write(directory.path().join("75.meta"), b"meta")?;
+
   let nested: PathBuf = directory.path().join("nested");
   fs::create_dir(&nested)?;
   fs::write(nested.join("75.0"), b"data")?;
@@ -74,6 +77,7 @@ fn open__does_not_truncate_existing_files_in_creation_modes() -> io::Result<()> 
   //
 
   assert_eq!(duplicate, Some(io::ErrorKind::AlreadyExists));
+
   assert_eq!(existing.size_bytes()?, 4);
   assert_eq!(fs::read(path)?, b"meta");
   Ok(())
@@ -86,6 +90,7 @@ fn try_lock__releases_exclusive_lock_when_owner_closes() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let file_system: OsFileSystem = OsFileSystem;
   let path: PathBuf = directory.path().join("75.meta");
+
   let owner: Box<dyn StorageFile> = file_system.open(&path, FileMode::CreateNew)?;
   let other: Box<dyn StorageFile> = file_system.open(&path, FileMode::ReadWrite)?;
 

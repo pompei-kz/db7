@@ -21,6 +21,7 @@ fn open__honors_creation_modes_without_truncating() -> io::Result<()> {
 
   assert_eq!(missing, Some(io::ErrorKind::NotFound));
   assert_eq!(duplicate, Some(io::ErrorKind::AlreadyExists));
+
   assert_eq!(reopened.size_bytes()?, 3);
   assert_eq!(fs.read(&path)?, b"abc");
   Ok(())
@@ -33,6 +34,7 @@ fn open__enforces_handle_access_modes() -> io::Result<()> {
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let path: PathBuf = fs.directory().join("segments");
   fs.write(&path, b"abc")?;
+
   let reader: Box<dyn StorageFile> = fs.open(&path, FileMode::Read)?;
   let writer: Box<dyn StorageFile> = fs.open(&path, FileMode::Write)?;
   let mut byte: [u8; 1] = [0];
@@ -48,6 +50,7 @@ fn open__enforces_handle_access_modes() -> io::Result<()> {
   assert_eq!(write.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
   assert_eq!(resize.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
   assert_eq!(read.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+
   assert_eq!(fs.read(&path)?, b"abc");
   Ok(())
 }
@@ -59,6 +62,7 @@ fn write_all_at__zero_fills_gap_and_preserves_existing_bytes() -> io::Result<()>
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let path: PathBuf = fs.directory().join("segments");
   fs.write(&path, [1, 2])?;
+
   let writer: Box<dyn StorageFile> = fs.open(&path, FileMode::Write)?;
 
   //
@@ -78,6 +82,7 @@ fn set_len__discards_truncated_bytes_and_zero_fills_extension() -> io::Result<()
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let path: PathBuf = fs.directory().join("segments");
   fs.write(&path, [1, 2, 3, 4])?;
+
   let file: Box<dyn StorageFile> = fs.open(&path, FileMode::ReadWrite)?;
   let mut bytes: [u8; 2] = [0; 2];
 
@@ -90,6 +95,7 @@ fn set_len__discards_truncated_bytes_and_zero_fills_extension() -> io::Result<()
   //
 
   assert_eq!(past_end.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+
   assert_eq!(fs.read(&path)?, [1, 2, 0, 0]);
   Ok(())
 }
@@ -125,6 +131,7 @@ fn rename__updates_directory_and_preserves_open_handle() -> io::Result<()> {
   let original: PathBuf = fs.directory().join("original");
   let renamed: PathBuf = fs.directory().join("renamed");
   fs.write(&original, b"abc")?;
+
   let open: Box<dyn StorageFile> = fs.open(&original, FileMode::ReadWrite)?;
 
   //
@@ -137,6 +144,7 @@ fn rename__updates_directory_and_preserves_open_handle() -> io::Result<()> {
   assert_eq!(names, ["renamed"]);
   assert_eq!(fs.read(&original).unwrap_err().kind(), io::ErrorKind::NotFound);
   assert_eq!(fs.read(&renamed)?, b"abc");
+
   let mut bytes: [u8; 3] = [0; 3];
   open.read_exact_at(0, &mut bytes)?;
   assert_eq!(&bytes, b"abc");
