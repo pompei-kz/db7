@@ -61,14 +61,11 @@ impl SegmentHeader {
     if bytes.len() < HEADER_FIELDS + width {
       return Err(invalid("short segment header"));
     }
-    let next: Option<SegmentIndex> =
-      decode_index(u64::from_le_bytes(bytes[1..9].try_into().unwrap()));
+    let next: Option<SegmentIndex> = decode_index(u64::from_le_bytes(bytes[1..9].try_into().unwrap()));
     let tuple_count: u32 = read_small(&bytes[bytes.len() - width..]) as u32;
     let state: SegmentState = match (bytes[0], next, tuple_count) {
       (0, None, _) => SegmentState::Allocated,
-      (1, next, 0) => SegmentState::Free {
-        next_free_segment: next,
-      },
+      (1, next, 0) => SegmentState::Free { next_free_segment: next },
       _ => return Err(invalid("invalid segment state")),
     };
     if bytes[9..bytes.len() - width].iter().any(|&byte| byte != 0) {
@@ -107,12 +104,7 @@ pub struct Segment<'a> {
 impl<'a> Segment<'a> {
   pub(crate) fn decode(bytes: &'a [u8], header_size: usize) -> io::Result<Self> {
     let width: usize = index_width(bytes.len());
-    let header: SegmentHeader = SegmentHeader::decode(
-      bytes
-        .get(..header_size)
-        .ok_or_else(|| invalid("short segment"))?,
-      width,
-    )?;
+    let header: SegmentHeader = SegmentHeader::decode(bytes.get(..header_size).ok_or_else(|| invalid("short segment"))?, width)?;
     if header.state != SegmentState::Allocated {
       return Err(bad_input("segment is free"));
     }
@@ -163,11 +155,7 @@ impl<'a> Segment<'a> {
     if index >= self.count {
       return None;
     }
-    let previous: usize = if index == 0 {
-      0
-    } else {
-      self.offset(index - 1)
-    };
+    let previous: usize = if index == 0 { 0 } else { self.offset(index - 1) };
     Some(self.bytes.len() - self.offset(index)..self.bytes.len() - previous)
   }
 }
@@ -175,18 +163,13 @@ impl<'a> Segment<'a> {
 pub(crate) fn check_tuples(size: usize, header_size: usize, tuples: &[&[u8]]) -> io::Result<()> {
   let width: usize = index_width(size);
   let available: usize = size - header_size;
-  let overhead: usize = tuples
-    .len()
-    .checked_mul(width)
-    .ok_or_else(|| bad_input("too many tuples"))?;
+  let overhead: usize = tuples.len().checked_mul(width).ok_or_else(|| bad_input("too many tuples"))?;
   let mut used: usize = overhead;
   for tuple in tuples {
     if tuple.is_empty() {
       return Err(bad_input("a tuple must contain at least one byte"));
     }
-    used = used
-      .checked_add(tuple.len())
-      .ok_or_else(|| bad_input("tuples exceed segment"))?;
+    used = used.checked_add(tuple.len()).ok_or_else(|| bad_input("tuples exceed segment"))?;
   }
   if used > available {
     return Err(bad_input("tuples exceed segment"));

@@ -3,11 +3,7 @@ use std::{fs, time::Duration};
 use tokio::time::timeout;
 
 fn key(path: PathBuf, offset: u64) -> SegmentKey {
-  SegmentKey {
-    line: 0,
-    path,
-    offset,
-  }
+  SegmentKey { line: 0, path, offset }
 }
 
 #[tokio::test]
@@ -22,15 +18,12 @@ async fn concurrent_requests_share_a_slot_and_wait_for_budget() -> io::Result<()
 
   //
   //
-  let (one, two): (io::Result<Pin>, io::Result<Pin>) =
-    tokio::join!(cache.get(&first, 4, &owner), cache.get(&first, 4, &owner));
+  let (one, two): (io::Result<Pin>, io::Result<Pin>) = tokio::join!(cache.get(&first, 4, &owner), cache.get(&first, 4, &owner));
   let one: Pin = one?;
   let two: Pin = two?;
   let shared_slot: bool = Arc::ptr_eq(one.slot.as_ref().unwrap(), two.slot.as_ref().unwrap());
   let pinned_bytes: usize = cache.bytes_in_use();
-  let waiting: bool = timeout(Duration::from_millis(20), cache.get(&second, 4, &owner))
-    .await
-    .is_err();
+  let waiting: bool = timeout(Duration::from_millis(20), cache.get(&second, 4, &owner)).await.is_err();
   drop((one, two));
   let pin: Pin = timeout(Duration::from_secs(2), cache.get(&second, 4, &owner))
     .await
@@ -92,11 +85,7 @@ async fn errors_keep_dirty_slots_and_failed_reads_release_their_reservation() ->
   //
   let failed_read: Option<io::Error> = cache.get(&beyond_end, 4, &owner).await.err();
   let bytes_after_failed_read: usize = cache.bytes_in_use();
-  cache
-    .get(&first, 4, &owner)
-    .await?
-    .modify(|bytes| bytes.fill(9))
-    .await;
+  cache.get(&first, 4, &owner).await?.modify(|bytes| bytes.fill(9)).await;
   fs::rename(&path, &moved)?;
   let failed_eviction: Option<io::Error> = cache.get(&second, 4, &owner).await.err();
   let pin: Pin = cache.get(&first, 4, &owner).await?;
@@ -116,8 +105,7 @@ async fn errors_keep_dirty_slots_and_failed_reads_release_their_reservation() ->
 }
 
 #[tokio::test]
-async fn cancelled_operations_release_reservations_and_restore_eviction_candidates()
--> io::Result<()> {
+async fn cancelled_operations_release_reservations_and_restore_eviction_candidates() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let path: PathBuf = directory.path().join("segments");
   fs::write(&path, [0; 8])?;

@@ -20,8 +20,7 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   let expected_structure: PathBuf = directory.path().join("75.struct");
   //
   //
-  let mut table: PhysicalTable =
-    PhysicalTable::create(directory.path(), 75, options(), cache.clone()).await?;
+  let mut table: PhysicalTable = PhysicalTable::create(directory.path(), 75, options(), cache.clone()).await?;
   let structure_path: PathBuf = table.structure_path();
   let initial_head: Option<SegmentIndex> = table.line().free_head(Data)?;
   let mut allocated: Vec<SegmentIndex> = Vec::new();
@@ -88,9 +87,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
     let oversized: Vec<u8> = vec![0; size];
     //
     //
-    table
-      .write_tuples(Data, index, &[b"first", &large, b"last"])
-      .await?;
+    table.write_tuples(Data, index, &[b"first", &large, b"last"]).await?;
     let release: io::Result<()> = table.release_segment(Data, index).await;
     let oversized_write: io::Result<()> = table.write_tuples(Data, index, &[&oversized]).await;
     table.flush().await?;
@@ -98,10 +95,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
     let table: PhysicalTable = PhysicalTable::open(directory.path(), 75, cache).await?;
     let (count, tuples): (usize, [Option<Vec<u8>>; 4]) = table
       .read_segment(Data, index, |segment| {
-        (
-          segment.tuple_count(),
-          [0, 1, 2, 3].map(|i| segment.tuple(i).map(<[u8]>::to_vec)),
-        )
+        (segment.tuple_count(), [0, 1, 2, 3].map(|i| segment.tuple(i).map(<[u8]>::to_vec)))
       })
       .await?;
     //
@@ -111,24 +105,17 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
     assert_eq!(count, 3);
     assert_eq!(
       tuples.each_ref().map(|tuple| tuple.as_deref()),
-      [
-        Some(b"first".as_slice()),
-        Some(large.as_slice()),
-        Some(b"last".as_slice()),
-        None
-      ]
+      [Some(b"first".as_slice()), Some(large.as_slice()), Some(b"last".as_slice()), None]
     );
   }
   Ok(())
 }
 
 #[tokio::test]
-async fn rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated_segments()
--> io::Result<()> {
+async fn rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated_segments() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(1024));
-  let mut table: PhysicalTable =
-    PhysicalTable::create(directory.path(), 4, options(), cache.clone()).await?;
+  let mut table: PhysicalTable = PhysicalTable::create(directory.path(), 4, options(), cache.clone()).await?;
   for _ in 0..3 {
     table.allocate_segment(Data).await?;
   }
@@ -163,14 +150,10 @@ async fn rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated_segme
 async fn prevents_simultaneous_ownership_and_rejects_truncated_meta() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(1024));
-  let table: PhysicalTable =
-    PhysicalTable::create(directory.path(), 1, options(), cache.clone()).await?;
+  let table: PhysicalTable = PhysicalTable::create(directory.path(), 1, options(), cache.clone()).await?;
   //
   //
-  let duplicate_error: Option<io::Error> =
-    PhysicalTable::open(directory.path().join("."), 1, cache.clone())
-      .await
-      .err();
+  let duplicate_error: Option<io::Error> = PhysicalTable::open(directory.path().join("."), 1, cache.clone()).await.err();
   drop(table);
   fs::OpenOptions::new()
     .write(true)

@@ -29,8 +29,7 @@ pub fn run() -> io::Result<()> {
   enable_raw_mode()?;
   let _restore_terminal: RestoreTerminal = RestoreTerminal;
   execute!(io::stdout(), EnterAlternateScreen)?;
-  let mut terminal: Terminal<CrosstermBackend<io::Stdout>> =
-    Terminal::new(CrosstermBackend::new(io::stdout()))?;
+  let mut terminal: Terminal<CrosstermBackend<io::Stdout>> = Terminal::new(CrosstermBackend::new(io::stdout()))?;
   let mut selected: usize = 0;
 
   loop {
@@ -52,12 +51,8 @@ pub fn run() -> io::Result<()> {
 }
 
 fn draw(frame: &mut Frame, selected: usize) {
-  let [header, body, footer]: [Rect; 3] = Layout::vertical([
-    Constraint::Length(2),
-    Constraint::Min(0),
-    Constraint::Length(2),
-  ])
-  .areas(frame.area());
+  let [header, body, footer]: [Rect; 3] =
+    Layout::vertical([Constraint::Length(2), Constraint::Min(0), Constraint::Length(2)]).areas(frame.area());
   let [menu, content]: [Rect; 2] = if body.width < 48 {
     Layout::vertical([Constraint::Length(4), Constraint::Min(0)]).areas(body)
   } else {
@@ -66,10 +61,7 @@ fn draw(frame: &mut Frame, selected: usize) {
       .areas(body)
   };
 
-  frame.render_widget(
-    Paragraph::new("db7 tui").style(Style::default().fg(ACCENT).bold()),
-    header,
-  );
+  frame.render_widget(Paragraph::new("db7 tui").style(Style::default().fg(ACCENT).bold()), header);
 
   let list: List<'_> = List::new(MENU.map(ListItem::new))
     .block(panel("Меню"))
@@ -79,9 +71,7 @@ fn draw(frame: &mut Frame, selected: usize) {
   frame.render_stateful_widget(list, menu, &mut state);
 
   frame.render_widget(
-    Paragraph::new("Подключений нет")
-      .block(panel("Главная"))
-      .wrap(Wrap { trim: true }),
+    Paragraph::new("Подключений нет").block(panel("Главная")).wrap(Wrap { trim: true }),
     content,
   );
   frame.render_widget(
@@ -91,9 +81,7 @@ fn draw(frame: &mut Frame, selected: usize) {
 }
 
 fn panel(title: &str) -> Block<'_> {
-  Block::bordered()
-    .title(title)
-    .border_style(Style::default().fg(Color::DarkGray))
+  Block::bordered().title(title).border_style(Style::default().fg(Color::DarkGray))
 }
 
 struct RestoreTerminal;

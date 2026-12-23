@@ -11,9 +11,7 @@ use async_lock::Mutex;
 use crate::{
   Segment, SegmentCacheMirror, SegmentHeader, SegmentIndex, SegmentState,
   free_list::{self, SetState},
-  segment::{
-    self, HEADER_FIELDS, NO_SEGMENT, bad_input, decode_index, encode_index, index_width, invalid,
-  },
+  segment::{self, HEADER_FIELDS, NO_SEGMENT, bad_input, decode_index, encode_index, index_width, invalid},
   segment_cache::{Pin, SegmentKey},
 };
 
@@ -135,12 +133,7 @@ impl<L: DataLineLayout> DataLine<L> {
   ///
   /// Возвращает ошибку, если параметры или размер кеша недопустимы, файлы линии уже существуют
   /// либо запись не удалась.
-  pub async fn create(
-    directory: impl AsRef<Path>,
-    id: u32,
-    options: LineOptions,
-    cache: Arc<SegmentCacheMirror>,
-  ) -> io::Result<Self> {
+  pub async fn create(directory: impl AsRef<Path>, id: u32, options: LineOptions, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
     let directory: PathBuf = directory.as_ref().to_path_buf();
     let meta: DataLineMeta = DataLineMeta {
       struct_type: L::STRUCT_TYPE,
@@ -155,10 +148,7 @@ impl<L: DataLineLayout> DataLine<L> {
       validate_layout::<L>(id)?;
       for &set in L::SEGMENT_SETS {
         if !free_list::file_indices(&directory, &L::file_prefix(id, set))?.is_empty() {
-          return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "segment files already exist",
-          ));
+          return Err(io::Error::new(io::ErrorKind::AlreadyExists, "segment files already exist"));
         }
       }
       let mut file: File = OpenOptions::new()
@@ -182,11 +172,7 @@ impl<L: DataLineLayout> DataLine<L> {
   /// Открывает существующую линию монопольно, проверяет её метаданные и восстанавливает списки свободных сегментов.
   ///
   /// Возвращает ошибку, если линия уже открыта, размер кеша меньше сегмента или файлы отсутствуют либо повреждены.
-  pub async fn open(
-    directory: impl AsRef<Path>,
-    id: u32,
-    cache: Arc<SegmentCacheMirror>,
-  ) -> io::Result<Self> {
+  pub async fn open(directory: impl AsRef<Path>, id: u32, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
     let directory: PathBuf = directory.as_ref().to_path_buf();
     let (directory, lease, meta): (PathBuf, File, DataLineMeta) = blocking::unblock(move || {
       let directory: PathBuf = fs::canonicalize(directory)?;
@@ -211,13 +197,7 @@ impl<L: DataLineLayout> DataLine<L> {
     Ok(line)
   }
 
-  fn new(
-    directory: PathBuf,
-    id: u32,
-    meta: DataLineMeta,
-    lease: File,
-    cache: Arc<SegmentCacheMirror>,
-  ) -> Self {
+  fn new(directory: PathBuf, id: u32, meta: DataLineMeta, lease: File, cache: Arc<SegmentCacheMirror>) -> Self {
     let cache_line: u64 = cache.register_line();
     Self {
       directory,
@@ -261,41 +241,25 @@ impl<L: DataLineLayout> DataLine<L> {
   /// Сегмент остаётся закреплённым в кеше до завершения вызова.
   ///
   /// Возвращает ошибку для свободного сегмента, неверного адреса, неверного формата или сбоя ввода-вывода.
-  pub async fn read_segment<T>(
-    &self,
-    set: L::SegmentSet,
-    index: SegmentIndex,
-    read: impl FnOnce(Segment<'_>) -> T,
-  ) -> io::Result<T> {
+  pub async fn read_segment<T>(&self, set: L::SegmentSet, index: SegmentIndex, read: impl FnOnce(Segment<'_>) -> T) -> io::Result<T> {
     self.ensure_ready()?;
     let position: usize = self.set_position(set)?;
     let pin: Pin = self.pin(position, index).await?;
-    pin
-      .read(|bytes| Segment::decode(bytes, self.header_size()).map(read))
-      .await
+    pin.read(|bytes| Segment::decode(bytes, self.header_size()).map(read)).await
   }
 
   /// Заменяет содержимое выделенного сегмента переданными кортежами и помечает его изменённым.
   /// Для принудительной записи на диск вызовите [`Self::flush`].
   ///
   /// Возвращает ошибку, если сегмент свободен, данные не помещаются или хотя бы один кортеж пуст.
-  pub async fn write_tuples(
-    &mut self,
-    set: L::SegmentSet,
-    index: SegmentIndex,
-    tuples: &[&[u8]],
-  ) -> io::Result<()> {
+  pub async fn write_tuples(&mut self, set: L::SegmentSet, index: SegmentIndex, tuples: &[&[u8]]) -> io::Result<()> {
     self.recover_if_needed().await?;
     let position: usize = self.set_position(set)?;
     let header_size: usize = self.header_size();
     segment::check_tuples(self.segment_size(), header_size, tuples)?;
     let pin: Pin = self.pin(position, index).await?;
-    pin
-      .read(|bytes| Segment::decode(bytes, header_size).map(|_| ()))
-      .await?;
-    pin
-      .modify(|bytes| segment::write_tuples(bytes, header_size, tuples))
-      .await;
+    pin.read(|bytes| Segment::decode(bytes, header_size).map(|_| ())).await?;
+    pin.modify(|bytes| segment::write_tuples(bytes, header_size, tuples)).await;
     Ok(())
   }
 
@@ -312,8 +276,7 @@ impl<L: DataLineLayout> DataLine<L> {
     };
     if let Some(index) = self.sets[position].head {
       let pin: Pin = self.pin(position, index).await?;
-      let SegmentState::Free { next_free_segment }: SegmentState = self.header(&pin).await?.state
-      else {
+      let SegmentState::Free { next_free_segment }: SegmentState = self.header(&pin).await?.state else {
         return Err(invalid("free list points to an allocated segment"));
       };
       self.recovery_needed = true;
@@ -334,18 +297,11 @@ impl<L: DataLineLayout> DataLine<L> {
     self.recovery_needed = true;
     self
       .disk(move |_| {
-        let mut file: File = OpenOptions::new()
-          .write(true)
-          .create(true)
-          .truncate(false)
-          .open(&key.path)?;
+        let mut file: File = OpenOptions::new().write(true).create(true).truncate(false).open(&key.path)?;
         if file.metadata()?.len() != key.offset {
           return Err(invalid("unexpected segment file length before extension"));
         }
-        let end: u64 = key
-          .offset
-          .checked_add(size as u64)
-          .ok_or_else(|| invalid("file length overflow"))?;
+        let end: u64 = key.offset.checked_add(size as u64).ok_or_else(|| invalid("file length overflow"))?;
         file.seek(SeekFrom::Start(key.offset))?;
         file.write_all(&header)?;
         file.set_len(end)?;
@@ -365,11 +321,7 @@ impl<L: DataLineLayout> DataLine<L> {
   /// Вызывающая сторона обязана заранее удалить все действующие ссылки на сегмент.
   ///
   /// Возвращает ошибку при повторном освобождении, наличии кортежей, неверном адресе или сбое записи.
-  pub async fn release_segment(
-    &mut self,
-    set: L::SegmentSet,
-    index: SegmentIndex,
-  ) -> io::Result<()> {
+  pub async fn release_segment(&mut self, set: L::SegmentSet, index: SegmentIndex) -> io::Result<()> {
     self.recover_if_needed().await?;
     let position: usize = self.set_position(set)?;
     let pin: Pin = self.pin(position, index).await?;
@@ -429,9 +381,7 @@ impl<L: DataLineLayout> DataLine<L> {
 
   fn ensure_ready(&self) -> io::Result<()> {
     if self.recovery_needed {
-      return Err(io::Error::other(
-        "data line requires recovery after an interrupted update",
-      ));
+      return Err(io::Error::other("data line requires recovery after an interrupted update"));
     }
     Ok(())
   }
@@ -463,9 +413,7 @@ impl<L: DataLineLayout> DataLine<L> {
     let prefix: String = L::file_prefix(self.id, L::SEGMENT_SETS[position]);
     SegmentKey {
       line: self.cache_line,
-      path: self
-        .directory
-        .join(format!("{prefix}{}", index.0 / per_file)),
+      path: self.directory.join(format!("{prefix}{}", index.0 / per_file)),
       offset: (index.0 % per_file) * u64::from(self.meta.segment_size_bytes),
     }
   }
@@ -474,10 +422,7 @@ impl<L: DataLineLayout> DataLine<L> {
     if index.0 >= self.sets[position].count {
       return Err(bad_input("segment index out of range"));
     }
-    self
-      .cache
-      .get(&self.key(position, index), self.segment_size(), &self.lease)
-      .await
+    self.cache.get(&self.key(position, index), self.segment_size(), &self.lease).await
   }
 
   async fn header(&self, pin: &Pin) -> io::Result<SegmentHeader> {
@@ -497,17 +442,12 @@ impl<L: DataLineLayout> DataLine<L> {
   }
 
   async fn publish_head(&mut self, position: usize, head: Option<SegmentIndex>) -> io::Result<()> {
-    self
-      .disk(move |file| write_head(file, position, head))
-      .await?;
+    self.disk(move |file| write_head(file, position, head)).await?;
     self.sets[position].head = head;
     Ok(())
   }
 
-  async fn disk<T: Send + 'static>(
-    &self,
-    operation: impl FnOnce(&mut &File) -> io::Result<T> + Send + 'static,
-  ) -> io::Result<T> {
+  async fn disk<T: Send + 'static>(&self, operation: impl FnOnce(&mut &File) -> io::Result<T> + Send + 'static) -> io::Result<T> {
     let lease: Arc<File> = Arc::clone(&self.lease);
     let guard: async_lock::MutexGuardArc<()> = self.disk_gate.lock_arc().await;
     blocking::unblock(move || {

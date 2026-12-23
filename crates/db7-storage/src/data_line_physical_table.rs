@@ -20,10 +20,7 @@ impl DataLineLayout for PhysicalTableLayout {
 
   const STRUCT_TYPE: u16 = 1;
   const SEGMENT_HEADER_SIZE_BYTES: u16 = 12;
-  const SEGMENT_SETS: &'static [PhysicalTableSegmentSet] = &[
-    PhysicalTableSegmentSet::Data,
-    PhysicalTableSegmentSet::Appendix,
-  ];
+  const SEGMENT_SETS: &'static [PhysicalTableSegmentSet] = &[PhysicalTableSegmentSet::Data, PhysicalTableSegmentSet::Appendix];
 
   fn file_prefix(id: u32, set: Self::SegmentSet) -> String {
     match set {
@@ -42,12 +39,7 @@ pub struct PhysicalTable {
 impl PhysicalTable {
   /// Создаёт линию физической таблицы с наборами `DATA` и `APPENDIX` в существующем каталоге.
   /// Параметры и возможные ошибки описаны в [`DataLine::create`].
-  pub async fn create(
-    directory: impl AsRef<Path>,
-    id: u32,
-    options: LineOptions,
-    cache: Arc<SegmentCacheMirror>,
-  ) -> io::Result<Self> {
+  pub async fn create(directory: impl AsRef<Path>, id: u32, options: LineOptions, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
     Ok(Self {
       line: DataLine::create(directory, id, options, cache).await?,
     })
@@ -55,11 +47,7 @@ impl PhysicalTable {
 
   /// Открывает существующую физическую таблицу монопольно, проверяет её тип и списки свободных сегментов.
   /// Условия и ошибки описаны в [`DataLine::open`].
-  pub async fn open(
-    directory: impl AsRef<Path>,
-    id: u32,
-    cache: Arc<SegmentCacheMirror>,
-  ) -> io::Result<Self> {
+  pub async fn open(directory: impl AsRef<Path>, id: u32, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
     Ok(Self {
       line: DataLine::open(directory, id, cache).await?,
     })
@@ -77,10 +65,7 @@ impl PhysicalTable {
 
   /// Выделяет пустой сегмент в выбранном наборе таблицы и возвращает его индекс.
   /// Сначала используются свободные сегменты этого набора. См. [`DataLine::allocate_segment`].
-  pub async fn allocate_segment(
-    &mut self,
-    set: PhysicalTableSegmentSet,
-  ) -> io::Result<SegmentIndex> {
+  pub async fn allocate_segment(&mut self, set: PhysicalTableSegmentSet) -> io::Result<SegmentIndex> {
     self.line.allocate_segment(set).await
   }
 
@@ -97,22 +82,13 @@ impl PhysicalTable {
 
   /// Заменяет содержимое выделенного сегмента готовыми байтами кортежей.
   /// Ограничения и ошибки описаны в [`DataLine::write_tuples`].
-  pub async fn write_tuples(
-    &mut self,
-    set: PhysicalTableSegmentSet,
-    index: SegmentIndex,
-    tuples: &[&[u8]],
-  ) -> io::Result<()> {
+  pub async fn write_tuples(&mut self, set: PhysicalTableSegmentSet, index: SegmentIndex, tuples: &[&[u8]]) -> io::Result<()> {
     self.line.write_tuples(set, index, tuples).await
   }
 
   /// Возвращает пустой сегмент в список свободных сегментов выбранного набора.
   /// Перед вызовом нужно удалить все действующие ссылки на сегмент. См. [`DataLine::release_segment`].
-  pub async fn release_segment(
-    &mut self,
-    set: PhysicalTableSegmentSet,
-    index: SegmentIndex,
-  ) -> io::Result<()> {
+  pub async fn release_segment(&mut self, set: PhysicalTableSegmentSet, index: SegmentIndex) -> io::Result<()> {
     self.line.release_segment(set, index).await
   }
 

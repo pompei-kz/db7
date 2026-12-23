@@ -135,9 +135,7 @@ impl SegmentCacheMirror {
   pub(crate) fn register_line(&self) -> u64 {
     let mut index: MutexGuard<'_, Index> = self.index();
     let key: u64 = index.next_line;
-    index.next_line = key
-      .checked_add(1)
-      .expect("segment cache key space exhausted");
+    index.next_line = key.checked_add(1).expect("segment cache key space exhausted");
     key
   }
 
@@ -170,17 +168,9 @@ impl SegmentCacheMirror {
   ///
   /// Возвращает ошибку, если один сегмент превышает бюджет кеша либо чтение или
   /// запись при вытеснении завершились неудачно.
-  pub(crate) async fn get(
-    self: &Arc<Self>,
-    key: &SegmentKey,
-    size: usize,
-    owner: &Arc<File>,
-  ) -> io::Result<Pin> {
+  pub(crate) async fn get(self: &Arc<Self>, key: &SegmentKey, size: usize, owner: &Arc<File>) -> io::Result<Pin> {
     if size > self.capacity {
-      return Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "segment exceeds cache capacity",
-      ));
+      return Err(io::Error::new(io::ErrorKind::InvalidInput, "segment exceeds cache capacity"));
     }
 
     loop {
@@ -236,9 +226,7 @@ impl SegmentCacheMirror {
       return Request::Wait;
     };
     let entry: &mut Entry = index.entries.get_mut(&key).unwrap();
-    let EntryState::Ready(slot): EntryState =
-      std::mem::replace(&mut entry.state, EntryState::Evicting)
-    else {
+    let EntryState::Ready(slot): EntryState = std::mem::replace(&mut entry.state, EntryState::Evicting) else {
       unreachable!()
     };
     drop(index);
@@ -340,10 +328,7 @@ impl Operation {
     let slot: Arc<Slot> = Arc::new(Slot {
       key: self.key.clone(),
       owner: Arc::downgrade(&owner),
-      data: RwLock::new(SlotData {
-        bytes,
-        dirty: false,
-      }),
+      data: RwLock::new(SlotData { bytes, dirty: false }),
     });
     let pin: Pin = {
       let mut index: MutexGuard<'_, Index> = self.cache.index();
@@ -421,8 +406,7 @@ impl Pin {
   /// Помечает слот изменённым и вызывает `modify` с изменяемым буфером под блокировкой записи.
   /// Возвращает результат вызова. Запись на диск происходит при сбросе или вытеснении слота.
   pub(crate) async fn modify<T>(&self, modify: impl FnOnce(&mut [u8]) -> T) -> T {
-    let mut data: async_lock::RwLockWriteGuard<'_, SlotData> =
-      self.slot.as_ref().unwrap().data.write().await;
+    let mut data: async_lock::RwLockWriteGuard<'_, SlotData> = self.slot.as_ref().unwrap().data.write().await;
     data.dirty = true;
     modify(&mut data.bytes)
   }
