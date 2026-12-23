@@ -152,24 +152,37 @@ async fn request__releases_reservations_and_restores_candidates_when_cancelled()
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn get__evicts_oldest_slot_when_access_counts_match() -> io::Result<()> {
+  // Создаём временный каталог для тестового файла.
   let directory: tempfile::TempDir = tempfile::tempdir()?;
+  // Собираем путь к файлу сегментов внутри временного каталога.
   let path: PathBuf = directory.path().join("segments");
+  // Записываем 12 нулевых байтов, по 4 байта на каждый из трёх сегментов.
   fs::write(&path, [0; 12])?;
+  // Открываем файл для чтения и помещаем его в Arc для совместного владения.
   let owner: Arc<File> = Arc::new(File::open(&path)?);
+  // Создаём зеркало ёмкостью 8 байт, чтобы в него помещались только два сегмента.
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(8));
+  // Формируем ключ сегмента со смещением 0, который загрузим первым.
   let older: SegmentKey = key(path.clone(), 0);
+  // Формируем ключ сегмента со смещением 4, который загрузим вторым.
   let newer: SegmentKey = key(path.clone(), 4);
+  // Формируем ключ третьего сегмента со смещением 8.
   let incoming: SegmentKey = key(path, 8);
+  // Загружаем первый сегмент и освобождаем полученную ссылку, чтобы слот можно было вытеснить.
   drop(cache.get(&older, 4, &owner).await?);
+  // Загружаем второй сегмент и также освобождаем ссылку. К каждому из двух сегментов обратились по одному разу.
   drop(cache.get(&newer, 4, &owner).await?);
 
   //
   //
-  drop(cache.get(&incoming, 4, &owner).await?);
+  drop(cache.get(&incoming, 4, &owner).await?); // Загружаем третий сегмент, вынуждая зеркало освободить один из двух слотов.
   //
   //
 
+  // Проверяем, что из индекса исчез сегмент, загруженный первым.
   assert!(!cache.index().entries.contains_key(&older));
+  // Проверяем, что сегмент, загруженный вторым, остался в индексе.
   assert!(cache.index().entries.contains_key(&newer));
+  // Завершаем тест успешно, если операции ввода-вывода и проверки прошли.
   Ok(())
 }
