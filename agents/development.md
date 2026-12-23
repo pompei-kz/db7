@@ -18,6 +18,8 @@ Put all tests in separate files named `<tested_file_stem>_aatst.rs`. For example
 
 Name tests for a specific method as `<method_name>__<behavior_description>`, with exactly two underscores after the method name. For example, `allocate_segment__reuses_free_segment` tests `allocate_segment`. For a test covering a broader scenario, use a descriptive name such as `reuses_empty_segments_after_reopen`.
 
+Document every test function in Russian with a `///` comment above its test attribute. Describe the scenario and the expected behavior it verifies.
+
 Structure each test in three phases. Prepare the initial state, call the logic under test, then check the result. Put two consecutive lines containing only `//` immediately before the call block and two immediately after it. Add one blank line before the opening pair and one after the closing pair.
 
 ```rust
