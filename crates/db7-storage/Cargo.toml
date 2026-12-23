@@ -6,8 +6,9 @@ edition.workspace = true
 [dependencies]
 async-lock = "3"
 blocking = "1"
+db7-fs = { path = "../db7-fs" }
 event-listener = "5"
 
 [dev-dependencies]
+db7-fs = { path = "../db7-fs", features = ["test-support"] }
 tokio = { version = "1", features = ["macros", "rt", "time"] }
-tempfile = "3"

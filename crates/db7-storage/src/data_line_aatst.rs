@@ -1,4 +1,6 @@
-use std::{fs, io, path::PathBuf, sync::Arc};
+use std::{io, path::PathBuf, sync::Arc};
+
+use db7_fs::{FileMode, FileSystem, MemoryFileSystem};
 
 use crate::{
   LineOptions, PhysicalTable,
@@ -16,13 +18,13 @@ fn options() -> LineOptions {
 /// Проверяет, что после повторного открытия DATA и APPENDIX переиспользуют сегменты своих свободных списков до расширения файлов.
 #[tokio::test]
 async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
-  let directory: tempfile::TempDir = tempfile::tempdir()?;
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(2048));
-  let expected_structure: PathBuf = directory.path().join("75.struct");
+  let fs: Arc<MemoryFileSystem> = Arc::default();
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(2048, fs.clone()));
+  let expected_structure: PathBuf = fs.directory().join("75.struct");
 
   //
   //
-  let mut table: PhysicalTable = PhysicalTable::create(directory.path(), 75, options(), cache.clone()).await?;
+  let mut table: PhysicalTable = PhysicalTable::create(fs.directory(), 75, options(), cache.clone()).await?;
   let structure_path: PathBuf = table.structure_path();
   let initial_head: Option<SegmentIndex> = table.line().free_head(Data)?;
   let mut allocated: Vec<SegmentIndex> = Vec::new();
@@ -31,8 +33,8 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
       allocated.push(table.allocate_segment(set).await?);
     }
   }
-  let data_size: u64 = fs::metadata(directory.path().join("75.0"))?.len();
-  let appendix_size: u64 = fs::metadata(directory.path().join("75.appendix.1"))?.len();
+  let data_size: u64 = fs.open(&fs.directory().join("75.0"), FileMode::Read)?.size_bytes()?;
+  let appendix_size: u64 = fs.open(&fs.directory().join("75.appendix.1"), FileMode::Read)?.size_bytes()?;
   table.release_segment(Data, SegmentIndex(0)).await?;
   table.release_segment(Data, SegmentIndex(2)).await?;
   table.release_segment(Appendix, SegmentIndex(1)).await?;
@@ -40,17 +42,17 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   table.flush().await?;
   drop(table);
 
-  let meta: Vec<u8> = fs::read(directory.path().join("75.meta"))?;
-  let mut table: PhysicalTable = PhysicalTable::open(directory.path(), 75, cache).await?;
+  let meta: Vec<u8> = fs.read(fs.directory().join("75.meta"))?;
+  let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), 75, cache).await?;
   let reused: [SegmentIndex; 3] = [
     table.allocate_segment(Data).await?,
     table.allocate_segment(Appendix).await?,
     table.allocate_segment(Data).await?,
   ];
-  let data_size_after_reuse: u64 = fs::metadata(directory.path().join("75.1"))?.len();
-  let appendix_size_after_reuse: u64 = fs::metadata(directory.path().join("75.appendix.0"))?.len();
+  let data_size_after_reuse: u64 = fs.open(&fs.directory().join("75.1"), FileMode::Read)?.size_bytes()?;
+  let appendix_size_after_reuse: u64 = fs.open(&fs.directory().join("75.appendix.0"), FileMode::Read)?.size_bytes()?;
   let extended: SegmentIndex = table.allocate_segment(Data).await?;
-  let data_size_after_extension: u64 = fs::metadata(directory.path().join("75.1"))?.len();
+  let data_size_after_extension: u64 = fs.open(&fs.directory().join("75.1"), FileMode::Read)?.size_bytes()?;
   //
   //
 
@@ -74,10 +76,10 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
 #[tokio::test]
 async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Result<()> {
   for size in [65_536, 131_072] {
-    let directory: tempfile::TempDir = tempfile::tempdir()?;
-    let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(size));
+    let fs: Arc<MemoryFileSystem> = Arc::default();
+    let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(size, fs.clone()));
     let mut table: PhysicalTable = PhysicalTable::create(
-      directory.path(),
+      fs.directory(),
       75,
       LineOptions {
         segment_size_bytes: size as u32,
@@ -97,7 +99,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
     let oversized_write: io::Result<()> = table.write_tuples(Data, index, &[&oversized]).await;
     table.flush().await?;
     drop(table);
-    let table: PhysicalTable = PhysicalTable::open(directory.path(), 75, cache).await?;
+    let table: PhysicalTable = PhysicalTable::open(fs.directory(), 75, cache).await?;
     let (count, tuples): (usize, [Option<Vec<u8>>; 4]) = table
       .read_segment(Data, index, |segment: crate::Segment<'_>| {
         (
@@ -124,9 +126,9 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated_segments() -> io::Result<()> {
-  let directory: tempfile::TempDir = tempfile::tempdir()?;
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(1024));
-  let mut table: PhysicalTable = PhysicalTable::create(directory.path(), 4, options(), cache.clone()).await?;
+  let fs: Arc<MemoryFileSystem> = Arc::default();
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(1024, fs.clone()));
+  let mut table: PhysicalTable = PhysicalTable::create(fs.directory(), 4, options(), cache.clone()).await?;
   for _ in 0..3 {
     table.allocate_segment(Data).await?;
   }
@@ -135,18 +137,18 @@ async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated
   drop(table);
 
   // Simulates a synced free header with a stale head, and a bad next pointer at segment 0.
-  let meta_path: PathBuf = directory.path().join("4.meta");
-  let mut meta: Vec<u8> = fs::read(&meta_path)?;
+  let meta_path: PathBuf = fs.directory().join("4.meta");
+  let mut meta: Vec<u8> = fs.read(&meta_path)?;
   meta[13..21].copy_from_slice(&0u64.to_le_bytes());
-  fs::write(meta_path, meta)?;
-  let file: PathBuf = directory.path().join("4.0");
-  let mut bytes: Vec<u8> = fs::read(&file)?;
+  fs.write(meta_path, meta)?;
+  let file: PathBuf = fs.directory().join("4.0");
+  let mut bytes: Vec<u8> = fs.read(&file)?;
   bytes[1..9].copy_from_slice(&0u64.to_le_bytes());
-  fs::write(file, bytes)?;
+  fs.write(file, bytes)?;
 
   //
   //
-  let mut table: PhysicalTable = PhysicalTable::open(directory.path(), 4, cache).await?;
+  let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), 4, cache).await?;
   let allocated: [SegmentIndex; 3] = [
     table.allocate_segment(Data).await?,
     table.allocate_segment(Data).await?,
@@ -163,19 +165,16 @@ async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn open__rejects_simultaneous_ownership_and_truncated_meta() -> io::Result<()> {
-  let directory: tempfile::TempDir = tempfile::tempdir()?;
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(1024));
-  let table: PhysicalTable = PhysicalTable::create(directory.path(), 1, options(), cache.clone()).await?;
+  let fs: Arc<MemoryFileSystem> = Arc::default();
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(1024, fs.clone()));
+  let table: PhysicalTable = PhysicalTable::create(fs.directory(), 1, options(), cache.clone()).await?;
 
   //
   //
-  let duplicate_error: Option<io::Error> = PhysicalTable::open(directory.path().join("."), 1, cache.clone()).await.err();
+  let duplicate_error: Option<io::Error> = PhysicalTable::open(fs.directory().join("."), 1, cache.clone()).await.err();
   drop(table);
-  fs::OpenOptions::new()
-    .write(true)
-    .open(directory.path().join("1.meta"))?
-    .set_len(21)?;
-  let truncated: io::Result<PhysicalTable> = PhysicalTable::open(directory.path(), 1, cache).await;
+  fs.open(&fs.directory().join("1.meta"), FileMode::Write)?.set_len(21)?;
+  let truncated: io::Result<PhysicalTable> = PhysicalTable::open(fs.directory(), 1, cache).await;
   //
   //
 

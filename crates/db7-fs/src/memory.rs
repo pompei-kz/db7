@@ -1,0 +1,191 @@
+//! Файловая система в памяти для тестов хранилища.
+
+use std::{
+  collections::HashMap,
+  ffi::{OsStr, OsString},
+  io,
+  path::{Path, PathBuf},
+  sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+  },
+};
+
+use super::{FileMode, FileSystem, StorageFile};
+
+/// Независимая файловая система с одним каталогом хранилища и файлами в памяти.
+#[derive(Default)]
+pub struct MemoryFileSystem {
+  /// Записи каталога. Открытые дескрипторы сохраняют общий буфер даже при смене имени файла.
+  files: Mutex<HashMap<OsString, Arc<FileContents>>>,
+}
+
+/// Содержимое файла, общее для всех его дескрипторов.
+#[derive(Default)]
+struct FileContents {
+  /// Данные файла.
+  bytes: Mutex<Vec<u8>>,
+  /// Признак монопольной блокировки файла одним из дескрипторов.
+  locked: AtomicBool,
+}
+
+/// Открытый дескриптор файла в памяти.
+struct MemoryFile {
+  /// Общие данные и блокировка файла.
+  contents: Arc<FileContents>,
+  /// Разрешено ли чтение.
+  readable: bool,
+  /// Разрешена ли запись.
+  writable: bool,
+  /// Удерживает ли этот дескриптор монопольную блокировку.
+  owns_lock: AtomicBool,
+}
+
+impl MemoryFileSystem {
+  /// Возвращает путь к существующему каталогу тестового хранилища.
+  pub fn directory(&self) -> &Path {
+    Path::new("storage")
+  }
+
+  /// Возвращает содержимое файла целиком.
+  pub fn read(&self, path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+    let file: Box<dyn StorageFile> = self.open(path.as_ref(), FileMode::Read)?;
+    let mut bytes: Vec<u8> = vec![0; file.size_bytes()? as usize];
+    file.read_exact_at(0, &mut bytes)?;
+    Ok(bytes)
+  }
+
+  /// Создаёт файл или заменяет его содержимое.
+  pub fn write(&self, path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+    let file: Box<dyn StorageFile> = self.open(path.as_ref(), FileMode::CreateIfMissing)?;
+    file.set_len(0)?;
+    file.write_all_at(0, bytes.as_ref())
+  }
+
+  /// Переносит запись каталога, сохраняя открытые дескрипторы файла.
+  pub fn rename(&self, from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    let from: &OsStr = self.file_name(from.as_ref())?;
+    let to: OsString = self.file_name(to.as_ref())?.to_owned();
+    let mut files: std::sync::MutexGuard<'_, HashMap<OsString, Arc<FileContents>>> = self.files.lock().unwrap();
+    let contents: Arc<FileContents> = files.remove(from).ok_or(io::ErrorKind::NotFound)?;
+    files.insert(to, contents);
+    Ok(())
+  }
+
+  fn file_name<'a>(&self, path: &'a Path) -> io::Result<&'a OsStr> {
+    self.canonicalize_directory(path.parent().ok_or(io::ErrorKind::NotFound)?)?;
+    path.file_name().ok_or_else(|| io::ErrorKind::InvalidInput.into())
+  }
+}
+
+impl FileSystem for MemoryFileSystem {
+  fn canonicalize_directory(&self, path: &Path) -> io::Result<PathBuf> {
+    if path == self.directory() {
+      Ok(self.directory().to_path_buf())
+    } else {
+      Err(io::ErrorKind::NotFound.into())
+    }
+  }
+
+  fn read_dir_names(&self, directory: &Path) -> io::Result<Vec<OsString>> {
+    self.canonicalize_directory(directory)?;
+    Ok(self.files.lock().unwrap().keys().cloned().collect())
+  }
+
+  fn open(&self, path: &Path, mode: FileMode) -> io::Result<Box<dyn StorageFile>> {
+    let name: &OsStr = self.file_name(path)?;
+    let mut files: std::sync::MutexGuard<'_, HashMap<OsString, Arc<FileContents>>> = self.files.lock().unwrap();
+    if matches!(mode, FileMode::CreateNew) && files.contains_key(name) {
+      return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let contents: Arc<FileContents> = match mode {
+      FileMode::CreateIfMissing | FileMode::CreateNew => files.entry(name.to_owned()).or_default().clone(),
+      _ => files.get(name).ok_or(io::ErrorKind::NotFound)?.clone(),
+    };
+    Ok(Box::new(MemoryFile {
+      contents,
+      readable: matches!(mode, FileMode::Read | FileMode::ReadWrite | FileMode::CreateNew),
+      writable: !matches!(mode, FileMode::Read),
+      owns_lock: AtomicBool::new(false),
+    }))
+  }
+
+  fn sync_directory(&self, directory: &Path) -> io::Result<()> {
+    self.canonicalize_directory(directory).map(|_: PathBuf| ())
+  }
+}
+
+impl StorageFile for MemoryFile {
+  fn size_bytes(&self) -> io::Result<u64> {
+    Ok(self.contents.bytes.lock().unwrap().len() as u64)
+  }
+
+  fn set_len(&self, len: u64) -> io::Result<()> {
+    if !self.writable {
+      return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let len: usize = usize::try_from(len).map_err(|_: std::num::TryFromIntError| io::ErrorKind::InvalidInput)?;
+    self.contents.bytes.lock().unwrap().resize(len, 0);
+    Ok(())
+  }
+
+  fn read_exact_at(&self, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
+    if !self.readable {
+      return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if bytes.is_empty() {
+      return Ok(());
+    }
+    let offset: usize = usize::try_from(offset).map_err(|_: std::num::TryFromIntError| io::ErrorKind::UnexpectedEof)?;
+    let data: std::sync::MutexGuard<'_, Vec<u8>> = self.contents.bytes.lock().unwrap();
+    let tail: &[u8] = data.get(offset..).ok_or(io::ErrorKind::UnexpectedEof)?;
+    bytes.copy_from_slice(tail.get(..bytes.len()).ok_or(io::ErrorKind::UnexpectedEof)?);
+    Ok(())
+  }
+
+  fn write_all_at(&self, offset: u64, bytes: &[u8]) -> io::Result<()> {
+    if !self.writable {
+      return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if bytes.is_empty() {
+      return Ok(());
+    }
+    let offset: usize = usize::try_from(offset).map_err(|_: std::num::TryFromIntError| io::ErrorKind::InvalidInput)?;
+    let end: usize = offset.checked_add(bytes.len()).ok_or(io::ErrorKind::InvalidInput)?;
+    let mut data: std::sync::MutexGuard<'_, Vec<u8>> = self.contents.bytes.lock().unwrap();
+    if end > data.len() {
+      data.resize(end, 0);
+    }
+    data[offset..end].copy_from_slice(bytes);
+    Ok(())
+  }
+
+  fn sync_data(&self) -> io::Result<()> {
+    Ok(())
+  }
+
+  fn sync_all(&self) -> io::Result<()> {
+    Ok(())
+  }
+
+  fn try_lock(&self) -> io::Result<()> {
+    if self.owns_lock.load(Ordering::Acquire) {
+      return Ok(());
+    }
+    self
+      .contents
+      .locked
+      .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+      .map_err(|_: bool| io::ErrorKind::WouldBlock)?;
+    self.owns_lock.store(true, Ordering::Release);
+    Ok(())
+  }
+}
+
+impl Drop for MemoryFile {
+  fn drop(&mut self) {
+    if *self.owns_lock.get_mut() {
+      self.contents.locked.store(false, Ordering::Release);
+    }
+  }
+}

@@ -1,9 +1,10 @@
 use std::{
   collections::{BTreeMap, HashSet},
-  fs::{self, File, OpenOptions},
-  io::{self, Read, Seek, SeekFrom, Write},
+  io,
   path::Path,
 };
+
+use db7_fs::{FileMode, FileSystem, StorageFile};
 
 use crate::{
   DataLineMeta, SegmentHeader, SegmentIndex, SegmentState,
@@ -22,11 +23,10 @@ pub(crate) struct SetState {
 /// Возвращает отсортированные номера файлов набора в каталоге `directory`.
 /// `prefix` — часть имени до номера, включая последнюю точку.
 /// Возвращает ошибку при пропуске номера, неверной записи числа или сбое чтения каталога.
-pub(crate) fn file_indices(directory: &Path, prefix: &str) -> io::Result<Vec<u64>> {
+pub(crate) fn file_indices(file_system: &dyn FileSystem, directory: &Path, prefix: &str) -> io::Result<Vec<u64>> {
   let mut files: Vec<u64> = Vec::new();
 
-  for entry in fs::read_dir(directory)? {
-    let name: std::ffi::OsString = entry?.file_name();
+  for name in file_system.read_dir_names(directory)? {
     let Some(suffix): Option<&str> = name.to_str().and_then(|name: &str| name.strip_prefix(prefix)) else {
       continue;
     };
@@ -52,8 +52,14 @@ pub(crate) fn file_indices(directory: &Path, prefix: &str) -> io::Result<Vec<u64
 /// `meta` задаёт размеры и число сегментов на файл, `head` — сохранённую голову списка.
 /// При повреждении цепочки перестраивает её по свободным сегментам и возвращает новую голову.
 /// Вызывающая сторона сохраняет голову в метаданных. Ошибки чтения и записи передаются ей.
-pub(crate) fn scan(directory: &Path, prefix: &str, meta: DataLineMeta, head: Option<SegmentIndex>) -> io::Result<SetState> {
-  let files: Vec<u64> = file_indices(directory, prefix)?;
+pub(crate) fn scan(
+  file_system: &dyn FileSystem,
+  directory: &Path,
+  prefix: &str,
+  meta: DataLineMeta,
+  head: Option<SegmentIndex>,
+) -> io::Result<SetState> {
+  let files: Vec<u64> = file_indices(file_system, directory, prefix)?;
   let size: u64 = u64::from(meta.segment_size_bytes);
   let per_file: u64 = u64::from(meta.segment_count_on_file);
   let width: usize = index_width(size as usize);
@@ -62,15 +68,14 @@ pub(crate) fn scan(directory: &Path, prefix: &str, meta: DataLineMeta, head: Opt
   let mut count: u64 = 0u64;
 
   for file_index in &files {
-    let mut file: File = File::open(directory.join(format!("{prefix}{file_index}")))?;
-    let file_size: u64 = file.metadata()?.len();
+    let file: Box<dyn StorageFile> = file_system.open(&directory.join(format!("{prefix}{file_index}")), FileMode::Read)?;
+    let file_size: u64 = file.size_bytes()?;
     let segments: u64 = file_size / size;
     if !file_size.is_multiple_of(size) || segments > per_file || (Some(file_index) != files.last() && segments != per_file) {
       return Err(invalid("invalid segment file length"));
     }
     for slot in 0..segments {
-      file.seek(SeekFrom::Start(slot * size))?;
-      file.read_exact(&mut header_bytes)?;
+      file.read_exact_at(slot * size, &mut header_bytes)?;
       if let SegmentState::Free { next_free_segment } = SegmentHeader::decode(&header_bytes, width)?.state {
         free.insert(count, next_free_segment);
       }
@@ -83,10 +88,7 @@ pub(crate) fn scan(directory: &Path, prefix: &str, meta: DataLineMeta, head: Opt
   } else {
     let mut rebuilt_head: Option<SegmentIndex> = None;
     for index in free.keys().copied() {
-      let mut file: File = OpenOptions::new()
-        .write(true)
-        .open(directory.join(format!("{prefix}{}", index / per_file)))?;
-      file.seek(SeekFrom::Start((index % per_file) * size))?;
+      let file: Box<dyn StorageFile> = file_system.open(&directory.join(format!("{prefix}{}", index / per_file)), FileMode::Write)?;
       SegmentHeader {
         state: SegmentState::Free {
           next_free_segment: rebuilt_head,
@@ -94,7 +96,7 @@ pub(crate) fn scan(directory: &Path, prefix: &str, meta: DataLineMeta, head: Opt
         tuple_count: 0,
       }
       .write(&mut header_bytes, width);
-      file.write_all(&header_bytes)?;
+      file.write_all_at((index % per_file) * size, &header_bytes)?;
       file.sync_data()?;
       rebuilt_head = Some(SegmentIndex(index));
     }

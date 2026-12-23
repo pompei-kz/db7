@@ -1,13 +1,14 @@
 use std::{
   collections::HashMap,
-  fs::{File, OpenOptions},
-  io::{self, Read, Seek, SeekFrom, Write},
+  io,
   path::PathBuf,
   sync::{Arc, Mutex, MutexGuard, Weak},
 };
 
 use async_lock::RwLock;
 use event_listener::Event;
+
+use db7_fs::{FileMode, FileSystem, OsFileSystem, StorageFile};
 
 /// Ключ сегмента в кеше. Объединяет идентификатор открытия линии и адрес сегмента в файле.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -33,7 +34,7 @@ struct Slot {
   /// Логический адрес сегмента в кеше.
   key: SegmentKey,
   /// Слабая ссылка на файл метаданных, через который линия удерживает блокировку.
-  owner: Weak<File>,
+  owner: Weak<dyn StorageFile>,
   /// Данные сегмента и признак изменения под блокировкой чтения и записи.
   data: RwLock<SlotData>,
 }
@@ -97,6 +98,8 @@ impl Index {
 pub struct SegmentCacheMirror {
   /// Предельный суммарный размер буферов и резервов в байтах.
   capacity: usize,
+  /// Файловая система линий, обслуживаемых этим зеркалом.
+  file_system: Arc<dyn FileSystem>,
   /// Индекс слотов и учёт памяти под короткой блокировкой.
   index: Mutex<Index>,
   /// Событие изменения состояния, которое пробуждает ожидающие запросы.
@@ -108,8 +111,14 @@ impl SegmentCacheMirror {
   ///
   /// `capacity_bytes` задаёт общий предел в байтах для буферов и резервов под загрузки.
   pub fn new(capacity_bytes: usize) -> Self {
+    Self::with_file_system(capacity_bytes, Arc::new(OsFileSystem))
+  }
+
+  /// Создаёт зеркало с заданным пределом памяти и файловой системой для всех его линий.
+  pub fn with_file_system(capacity_bytes: usize, file_system: Arc<dyn FileSystem>) -> Self {
     Self {
       capacity: capacity_bytes,
+      file_system,
       index: Mutex::new(Index::default()),
       changed: Event::new(),
     }
@@ -123,6 +132,11 @@ impl SegmentCacheMirror {
   /// Возвращает суммарный размер буферов сегментов в кеше и резервов под текущие загрузки в байтах.
   pub fn bytes_in_use(&self) -> usize {
     self.index().used
+  }
+
+  /// Возвращает файловую систему для открытия линий и их сегментов.
+  pub(crate) fn file_system(&self) -> &Arc<dyn FileSystem> {
+    &self.file_system
   }
 
   fn index(&self) -> MutexGuard<'_, Index> {
@@ -168,7 +182,7 @@ impl SegmentCacheMirror {
   ///
   /// Возвращает ошибку, если один сегмент превышает бюджет кеша либо чтение или
   /// запись при вытеснении завершились неудачно.
-  pub(crate) async fn get(self: &Arc<Self>, key: &SegmentKey, size: usize, owner: &Arc<File>) -> io::Result<Pin> {
+  pub(crate) async fn get(self: &Arc<Self>, key: &SegmentKey, size: usize, owner: &Arc<dyn StorageFile>) -> io::Result<Pin> {
     if size > self.capacity {
       return Err(io::Error::new(io::ErrorKind::InvalidInput, "segment exceeds cache capacity"));
     }
@@ -178,7 +192,7 @@ impl SegmentCacheMirror {
       match self.request(key, size) {
         Request::Ready(slot) => return Ok(slot),
         Request::Load(operation) => {
-          let owner: Arc<File> = Arc::clone(owner);
+          let owner: Arc<dyn StorageFile> = Arc::clone(owner);
           return blocking::unblock(move || operation.load(size, owner)).await;
         }
         Request::Evict(operation) => blocking::unblock(move || operation.evict()).await?,
@@ -320,11 +334,10 @@ struct Operation {
 }
 
 impl Operation {
-  fn load(mut self, size: usize, owner: Arc<File>) -> io::Result<Pin> {
-    let mut file: File = File::open(&self.key.path)?;
-    file.seek(SeekFrom::Start(self.key.offset))?;
+  fn load(mut self, size: usize, owner: Arc<dyn StorageFile>) -> io::Result<Pin> {
+    let file: Box<dyn StorageFile> = self.cache.file_system.open(&self.key.path, FileMode::Read)?;
     let mut bytes: Box<[u8]> = vec![0; size].into_boxed_slice();
-    file.read_exact(&mut bytes)?;
+    file.read_exact_at(self.key.offset, &mut bytes)?;
     let slot: Arc<Slot> = Arc::new(Slot {
       key: self.key.clone(),
       owner: Arc::downgrade(&owner),
@@ -342,7 +355,7 @@ impl Operation {
 
   fn evict(mut self) -> io::Result<()> {
     if let Some(slot) = &self.original {
-      slot.write_back()?;
+      slot.write_back(self.cache.file_system.as_ref())?;
     }
     self.original = None;
     self.remove_entry();
@@ -373,15 +386,14 @@ impl Drop for Operation {
 }
 
 impl Slot {
-  fn write_back(&self) -> io::Result<()> {
-    let Some(_lease): Option<Arc<File>> = self.owner.upgrade() else {
+  fn write_back(&self, file_system: &dyn FileSystem) -> io::Result<()> {
+    let Some(_lease): Option<Arc<dyn StorageFile>> = self.owner.upgrade() else {
       return Ok(());
     };
     let mut data: async_lock::RwLockWriteGuard<'_, SlotData> = self.data.write_blocking();
     if data.dirty {
-      let mut file: File = OpenOptions::new().write(true).open(&self.key.path)?;
-      file.seek(SeekFrom::Start(self.key.offset))?;
-      file.write_all(&data.bytes)?;
+      let file: Box<dyn StorageFile> = file_system.open(&self.key.path, FileMode::Write)?;
+      file.write_all_at(self.key.offset, &data.bytes)?;
       file.sync_data()?;
       data.dirty = false;
     }
@@ -414,7 +426,7 @@ impl Pin {
   /// Записывает и синхронизирует изменённый сегмент, затем освобождает закрепление.
   /// Возвращает ошибку ввода-вывода. В этом случае слот сохраняет признак изменений.
   pub(crate) async fn flush(self) -> io::Result<()> {
-    blocking::unblock(move || self.slot.as_ref().unwrap().write_back()).await
+    blocking::unblock(move || self.slot.as_ref().unwrap().write_back(self.cache.file_system.as_ref())).await
   }
 }
 

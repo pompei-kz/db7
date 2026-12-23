@@ -1,12 +1,12 @@
 use std::{
-  fs::{self, File, OpenOptions},
-  io::{self, Read, Seek, SeekFrom, Write},
+  io,
   marker::PhantomData,
   path::{Path, PathBuf},
   sync::Arc,
 };
 
 use async_lock::Mutex;
+use db7_fs::{FileMode, FileSystem, StorageFile};
 
 use crate::{
   Segment, SegmentCacheMirror, SegmentHeader, SegmentIndex, SegmentState,
@@ -79,7 +79,7 @@ pub struct DataLine<L: DataLineLayout> {
   /// Головы свободных списков и число сегментов в порядке `L::SEGMENT_SETS`.
   sets: Vec<SetState>,
   /// Открытый файл метаданных, удерживающий монопольную блокировку линии.
-  lease: Arc<File>,
+  lease: Arc<dyn StorageFile>,
   /// Блокировка, сериализующая дисковые операции линии вне кеша.
   disk_gate: Arc<Mutex<()>>,
   /// Общее зеркало, через которое линия работает с буферами сегментов.
@@ -150,26 +150,23 @@ impl<L: DataLineLayout> DataLine<L> {
       segment_header_size_bytes: L::SEGMENT_HEADER_SIZE_BYTES,
     };
     meta.validate::<L>(cache.capacity_bytes())?;
-    let (directory, lease): (PathBuf, File) = blocking::unblock(move || {
-      let directory: PathBuf = fs::canonicalize(directory)?;
+    let file_system: Arc<dyn FileSystem> = cache.file_system().clone();
+    let (directory, lease): (PathBuf, Box<dyn StorageFile>) = blocking::unblock(move || {
+      let directory: PathBuf = file_system.canonicalize_directory(&directory)?;
       validate_layout::<L>(id)?;
       for &set in L::SEGMENT_SETS {
-        if !free_list::file_indices(&directory, &L::file_prefix(id, set))?.is_empty() {
+        if !free_list::file_indices(file_system.as_ref(), &directory, &L::file_prefix(id, set))?.is_empty() {
           return Err(io::Error::new(io::ErrorKind::AlreadyExists, "segment files already exist"));
         }
       }
-      let mut file: File = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(directory.join(format!("{id}.meta")))?;
-      file.try_lock().map_err(io::Error::from)?;
-      file.write_all(&meta.encode())?;
-      for _ in L::SEGMENT_SETS {
-        file.write_all(&NO_SEGMENT.to_le_bytes())?;
+      let file: Box<dyn StorageFile> = file_system.open(&directory.join(format!("{id}.meta")), FileMode::CreateNew)?;
+      file.try_lock()?;
+      file.write_all_at(0, &meta.encode())?;
+      for position in 0..L::SEGMENT_SETS.len() {
+        write_head_bytes(file.as_ref(), position, None)?;
       }
       file.sync_all()?;
-      sync_directory(&directory)?;
+      file_system.sync_directory(&directory)?;
       Ok::<_, io::Error>((directory, file))
     })
     .await?;
@@ -181,20 +178,18 @@ impl<L: DataLineLayout> DataLine<L> {
   /// Возвращает ошибку, если линия уже открыта, размер кеша меньше сегмента или файлы отсутствуют либо повреждены.
   pub async fn open(directory: impl AsRef<Path>, id: u32, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
     let directory: PathBuf = directory.as_ref().to_path_buf();
-    let (directory, lease, meta): (PathBuf, File, DataLineMeta) = blocking::unblock(move || {
-      let directory: PathBuf = fs::canonicalize(directory)?;
+    let file_system: Arc<dyn FileSystem> = cache.file_system().clone();
+    let (directory, lease, meta): (PathBuf, Box<dyn StorageFile>, DataLineMeta) = blocking::unblock(move || {
+      let directory: PathBuf = file_system.canonicalize_directory(&directory)?;
       validate_layout::<L>(id)?;
-      let mut file: File = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(directory.join(format!("{id}.meta")))?;
-      file.try_lock().map_err(io::Error::from)?;
+      let file: Box<dyn StorageFile> = file_system.open(&directory.join(format!("{id}.meta")), FileMode::ReadWrite)?;
+      file.try_lock()?;
       let expected: u64 = (META_PREFIX_BYTES + HEAD_BYTES * L::SEGMENT_SETS.len()) as u64;
-      if file.metadata()?.len() != expected {
+      if file.size_bytes()? != expected {
         return Err(invalid("invalid data line metadata length"));
       }
       let mut bytes: [u8; META_PREFIX_BYTES] = [0; META_PREFIX_BYTES];
-      file.read_exact(&mut bytes)?;
+      file.read_exact_at(0, &mut bytes)?;
       Ok::<_, io::Error>((directory, file, DataLineMeta::decode(bytes)))
     })
     .await?;
@@ -204,14 +199,14 @@ impl<L: DataLineLayout> DataLine<L> {
     Ok(line)
   }
 
-  fn new(directory: PathBuf, id: u32, meta: DataLineMeta, lease: File, cache: Arc<SegmentCacheMirror>) -> Self {
+  fn new(directory: PathBuf, id: u32, meta: DataLineMeta, lease: Box<dyn StorageFile>, cache: Arc<SegmentCacheMirror>) -> Self {
     let cache_line: u64 = cache.register_line();
     Self {
       directory,
       id,
       meta,
       sets: vec![SetState::default(); L::SEGMENT_SETS.len()],
-      lease: Arc::new(lease),
+      lease: Arc::from(lease),
       disk_gate: Arc::new(Mutex::new(())),
       cache,
       cache_line,
@@ -306,19 +301,19 @@ impl<L: DataLineLayout> DataLine<L> {
     let mut header: Vec<u8> = vec![0; self.header_size()];
     allocated.write(&mut header, index_width(size));
     self.recovery_needed = true;
+    let file_system: Arc<dyn FileSystem> = self.cache.file_system().clone();
     self
-      .disk(move |_: &mut &File| {
-        let mut file: File = OpenOptions::new().write(true).create(true).truncate(false).open(&key.path)?;
-        if file.metadata()?.len() != key.offset {
+      .disk(move |_: &dyn StorageFile| {
+        let file: Box<dyn StorageFile> = file_system.open(&key.path, FileMode::CreateIfMissing)?;
+        if file.size_bytes()? != key.offset {
           return Err(invalid("unexpected segment file length before extension"));
         }
         let end: u64 = key.offset.checked_add(size as u64).ok_or_else(|| invalid("file length overflow"))?;
-        file.seek(SeekFrom::Start(key.offset))?;
-        file.write_all(&header)?;
+        file.write_all_at(key.offset, &header)?;
         file.set_len(end)?;
         file.sync_all()?;
         if key.offset == 0 {
-          sync_directory(key.path.parent().expect("segment file parent"))?;
+          file_system.sync_directory(key.path.parent().expect("segment file parent"))?;
         }
         Ok(())
       })
@@ -368,15 +363,15 @@ impl<L: DataLineLayout> DataLine<L> {
     let directory: PathBuf = self.directory.clone();
     let id: u32 = self.id;
     let meta: DataLineMeta = self.meta;
+    let file_system: Arc<dyn FileSystem> = self.cache.file_system().clone();
     let sets: Vec<SetState> = self
-      .disk(move |file: &mut &File| {
+      .disk(move |file: &dyn StorageFile| {
         let mut sets: Vec<SetState> = Vec::with_capacity(L::SEGMENT_SETS.len());
         for (position, &set) in L::SEGMENT_SETS.iter().enumerate() {
           let mut bytes: [u8; HEAD_BYTES] = [0; HEAD_BYTES];
-          file.seek(SeekFrom::Start(head_offset(position)))?;
-          file.read_exact(&mut bytes)?;
+          file.read_exact_at(head_offset(position), &mut bytes)?;
           let head: Option<SegmentIndex> = decode_index(u64::from_le_bytes(bytes));
-          let state: SetState = free_list::scan(&directory, &L::file_prefix(id, set), meta, head)?;
+          let state: SetState = free_list::scan(file_system.as_ref(), &directory, &L::file_prefix(id, set), meta, head)?;
           if state.head != head {
             write_head(file, position, state.head)?;
           }
@@ -453,17 +448,17 @@ impl<L: DataLineLayout> DataLine<L> {
   }
 
   async fn publish_head(&mut self, position: usize, head: Option<SegmentIndex>) -> io::Result<()> {
-    self.disk(move |file: &mut &File| write_head(file, position, head)).await?;
+    self.disk(move |file: &dyn StorageFile| write_head(file, position, head)).await?;
     self.sets[position].head = head;
     Ok(())
   }
 
-  async fn disk<T: Send + 'static>(&self, operation: impl FnOnce(&mut &File) -> io::Result<T> + Send + 'static) -> io::Result<T> {
-    let lease: Arc<File> = Arc::clone(&self.lease);
+  async fn disk<T: Send + 'static>(&self, operation: impl FnOnce(&dyn StorageFile) -> io::Result<T> + Send + 'static) -> io::Result<T> {
+    let lease: Arc<dyn StorageFile> = Arc::clone(&self.lease);
     let guard: async_lock::MutexGuardArc<()> = self.disk_gate.lock_arc().await;
     blocking::unblock(move || {
       let _guard: async_lock::MutexGuardArc<()> = guard;
-      operation(&mut &*lease)
+      operation(lease.as_ref())
     })
     .await
   }
@@ -479,10 +474,13 @@ fn head_offset(position: usize) -> u64 {
   (META_PREFIX_BYTES + position * HEAD_BYTES) as u64
 }
 
-fn write_head(file: &mut &File, position: usize, head: Option<SegmentIndex>) -> io::Result<()> {
-  file.seek(SeekFrom::Start(head_offset(position)))?;
-  file.write_all(&encode_index(head).to_le_bytes())?;
+fn write_head(file: &dyn StorageFile, position: usize, head: Option<SegmentIndex>) -> io::Result<()> {
+  write_head_bytes(file, position, head)?;
   file.sync_data()
+}
+
+fn write_head_bytes(file: &dyn StorageFile, position: usize, head: Option<SegmentIndex>) -> io::Result<()> {
+  file.write_all_at(head_offset(position), &encode_index(head).to_le_bytes())
 }
 
 fn validate_layout<L: DataLineLayout>(id: u32) -> io::Result<()> {
@@ -500,14 +498,6 @@ fn validate_layout<L: DataLineLayout>(id: u32) -> io::Result<()> {
     }
     prefixes.push(prefix);
   }
-  Ok(())
-}
-
-fn sync_directory(directory: &Path) -> io::Result<()> {
-  #[cfg(unix)]
-  File::open(directory)?.sync_all()?;
-  #[cfg(not(unix))]
-  let _ = directory;
   Ok(())
 }
 

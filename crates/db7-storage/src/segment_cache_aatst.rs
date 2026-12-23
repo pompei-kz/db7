@@ -1,5 +1,6 @@
 use super::*;
-use std::{fs, time::Duration};
+use db7_fs::MemoryFileSystem;
+use std::time::Duration;
 use tokio::time::timeout;
 
 fn key(path: PathBuf, offset: u64) -> SegmentKey {
@@ -10,11 +11,11 @@ fn key(path: PathBuf, offset: u64) -> SegmentKey {
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn get__shares_slot_and_waits_for_budget() -> io::Result<()> {
-  let directory: tempfile::TempDir = tempfile::tempdir()?;
-  let path: PathBuf = directory.path().join("segments");
-  fs::write(&path, [1, 2, 3, 4, 5, 6, 7, 8])?;
-  let owner: Arc<File> = Arc::new(File::open(&path)?);
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(4));
+  let fs: Arc<MemoryFileSystem> = Arc::default();
+  let path: PathBuf = fs.directory().join("segments");
+  fs.write(&path, [1, 2, 3, 4, 5, 6, 7, 8])?;
+  let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(4, fs.clone()));
   let first: SegmentKey = key(path.clone(), 0);
   let second: SegmentKey = key(path, 4);
 
@@ -46,11 +47,11 @@ async fn get__shares_slot_and_waits_for_budget() -> io::Result<()> {
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn get__evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io::Result<()> {
-  let directory: tempfile::TempDir = tempfile::tempdir()?;
-  let path: PathBuf = directory.path().join("segments");
-  fs::write(&path, [0; 12])?;
-  let owner: Arc<File> = Arc::new(File::open(&path)?);
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(8));
+  let fs: Arc<MemoryFileSystem> = Arc::default();
+  let path: PathBuf = fs.directory().join("segments");
+  fs.write(&path, [0; 12])?;
+  let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(8, fs.clone()));
   let first: SegmentKey = key(path.clone(), 0);
   let second: SegmentKey = key(path.clone(), 4);
   let third: SegmentKey = key(path.clone(), 8);
@@ -71,7 +72,7 @@ async fn get__evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io
 
   assert!(cache.index().entries.contains_key(&first));
   assert!(!cache.index().entries.contains_key(&second));
-  assert_eq!(fs::read(path)?, [0, 0, 0, 0, 7, 7, 7, 7, 0, 0, 0, 0]);
+  assert_eq!(fs.read(path)?, [0, 0, 0, 0, 7, 7, 7, 7, 0, 0, 0, 0]);
   Ok(())
 }
 
@@ -79,27 +80,27 @@ async fn get__evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn get__keeps_dirty_slots_and_releases_failed_read_reservations() -> io::Result<()> {
-  let directory: tempfile::TempDir = tempfile::tempdir()?;
-  let path: PathBuf = directory.path().join("segments");
-  fs::write(&path, [0; 8])?;
-  let owner: Arc<File> = Arc::new(File::open(&path)?);
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(4));
+  let fs: Arc<MemoryFileSystem> = Arc::default();
+  let path: PathBuf = fs.directory().join("segments");
+  fs.write(&path, [0; 8])?;
+  let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(4, fs.clone()));
   let first: SegmentKey = key(path.clone(), 0);
   let second: SegmentKey = key(path.clone(), 4);
   let beyond_end: SegmentKey = key(path.clone(), 8);
-  let moved: PathBuf = directory.path().join("moved");
+  let moved: PathBuf = fs.directory().join("moved");
 
   //
   //
   let failed_read: Option<io::Error> = cache.get(&beyond_end, 4, &owner).await.err();
   let bytes_after_failed_read: usize = cache.bytes_in_use();
   cache.get(&first, 4, &owner).await?.modify(|bytes: &mut [u8]| bytes.fill(9)).await;
-  fs::rename(&path, &moved)?;
+  fs.rename(&path, &moved)?;
   let failed_eviction: Option<io::Error> = cache.get(&second, 4, &owner).await.err();
   let pin: Pin = cache.get(&first, 4, &owner).await?;
   let still_dirty: bool = pin.slot.as_ref().unwrap().data.read().await.dirty;
   drop(pin);
-  fs::rename(moved, &path)?;
+  fs.rename(moved, &path)?;
   drop(cache.get(&second, 4, &owner).await?);
   //
   //
@@ -108,7 +109,7 @@ async fn get__keeps_dirty_slots_and_releases_failed_read_reservations() -> io::R
   assert_eq!(bytes_after_failed_read, 0);
   assert!(failed_eviction.is_some());
   assert!(still_dirty);
-  assert_eq!(fs::read(path)?, [9, 9, 9, 9, 0, 0, 0, 0]);
+  assert_eq!(fs.read(path)?, [9, 9, 9, 9, 0, 0, 0, 0]);
   Ok(())
 }
 
@@ -116,11 +117,11 @@ async fn get__keeps_dirty_slots_and_releases_failed_read_reservations() -> io::R
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn request__releases_reservations_and_restores_candidates_when_cancelled() -> io::Result<()> {
-  let directory: tempfile::TempDir = tempfile::tempdir()?;
-  let path: PathBuf = directory.path().join("segments");
-  fs::write(&path, [0; 8])?;
-  let owner: Arc<File> = Arc::new(File::open(&path)?);
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(4));
+  let fs: Arc<MemoryFileSystem> = Arc::default();
+  let path: PathBuf = fs.directory().join("segments");
+  fs.write(&path, [0; 8])?;
+  let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(4, fs.clone()));
   let first: SegmentKey = key(path.clone(), 0);
   let second: SegmentKey = key(path, 4);
 
@@ -157,16 +158,16 @@ async fn request__releases_reservations_and_restores_candidates_when_cancelled()
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn get__evicts_oldest_slot_when_access_counts_match() -> io::Result<()> {
-  // Создаём временный каталог для тестового файла.
-  let directory: tempfile::TempDir = tempfile::tempdir()?;
+  // Создаём отдельную файловую систему в памяти с каталогом для тестового файла.
+  let fs: Arc<MemoryFileSystem> = Arc::default();
   // Собираем путь к файлу сегментов внутри временного каталога.
-  let path: PathBuf = directory.path().join("segments");
+  let path: PathBuf = fs.directory().join("segments");
   // Записываем 12 нулевых байтов, по 4 байта на каждый из трёх сегментов.
-  fs::write(&path, [0; 12])?;
+  fs.write(&path, [0; 12])?;
   // Открываем файл для чтения и помещаем его в Arc для совместного владения.
-  let owner: Arc<File> = Arc::new(File::open(&path)?);
+  let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
   // Создаём зеркало ёмкостью 8 байт, чтобы в него помещались только два сегмента.
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(8));
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(8, fs.clone()));
   // Формируем ключ сегмента со смещением 0, который загрузим первым.
   let older: SegmentKey = key(path.clone(), 0);
   // Формируем ключ сегмента со смещением 4, который загрузим вторым.
