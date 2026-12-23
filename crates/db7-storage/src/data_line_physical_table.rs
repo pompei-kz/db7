@@ -33,12 +33,15 @@ impl DataLineLayout for PhysicalTableLayout {
   }
 }
 
-/// Storage for a physical table's data and appendix segments.
+/// Хранилище сегментов данных и аппендикса физической таблицы.
 pub struct PhysicalTable {
+  /// Открытая линия физической таблицы с наборами сегментов данных и аппендикса.
   line: DataLine<PhysicalTableLayout>,
 }
 
 impl PhysicalTable {
+  /// Создаёт линию физической таблицы с наборами `DATA` и `APPENDIX` в существующем каталоге.
+  /// Параметры и возможные ошибки описаны в [`DataLine::create`].
   pub async fn create(
     directory: impl AsRef<Path>,
     id: u32,
@@ -50,6 +53,8 @@ impl PhysicalTable {
     })
   }
 
+  /// Открывает существующую физическую таблицу монопольно, проверяет её тип и списки свободных сегментов.
+  /// Условия и ошибки описаны в [`DataLine::open`].
   pub async fn open(
     directory: impl AsRef<Path>,
     id: u32,
@@ -60,14 +65,18 @@ impl PhysicalTable {
     })
   }
 
+  /// Возвращает ссылку на открытую линию таблицы.
   pub fn line(&self) -> &DataLine<PhysicalTableLayout> {
     &self.line
   }
 
+  /// Возвращает путь к файлу описания колонок `<id>.struct` этой таблицы.
   pub fn structure_path(&self) -> PathBuf {
     self.line.structure_path()
   }
 
+  /// Выделяет пустой сегмент в выбранном наборе таблицы и возвращает его индекс.
+  /// Сначала используются свободные сегменты этого набора. См. [`DataLine::allocate_segment`].
   pub async fn allocate_segment(
     &mut self,
     set: PhysicalTableSegmentSet,
@@ -75,6 +84,8 @@ impl PhysicalTable {
     self.line.allocate_segment(set).await
   }
 
+  /// Читает выделенный сегмент выбранного набора через кеш и вызывает `read` с представлением сегмента.
+  /// Ошибки описаны в [`DataLine::read_segment`].
   pub async fn read_segment<T>(
     &self,
     set: PhysicalTableSegmentSet,
@@ -84,6 +95,8 @@ impl PhysicalTable {
     self.line.read_segment(set, index, read).await
   }
 
+  /// Заменяет содержимое выделенного сегмента готовыми байтами кортежей.
+  /// Ограничения и ошибки описаны в [`DataLine::write_tuples`].
   pub async fn write_tuples(
     &mut self,
     set: PhysicalTableSegmentSet,
@@ -93,6 +106,8 @@ impl PhysicalTable {
     self.line.write_tuples(set, index, tuples).await
   }
 
+  /// Возвращает пустой сегмент в список свободных сегментов выбранного набора.
+  /// Перед вызовом нужно удалить все действующие ссылки на сегмент. См. [`DataLine::release_segment`].
   pub async fn release_segment(
     &mut self,
     set: PhysicalTableSegmentSet,
@@ -101,6 +116,8 @@ impl PhysicalTable {
     self.line.release_segment(set, index).await
   }
 
+  /// Сохраняет изменённые сегменты обоих наборов таблицы.
+  /// Если запись завершилась ошибкой, возвращает её вызывающей стороне.
   pub async fn flush(&mut self) -> io::Result<()> {
     self.line.flush().await
   }

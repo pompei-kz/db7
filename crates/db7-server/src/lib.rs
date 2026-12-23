@@ -8,6 +8,10 @@ use std::{
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(3);
 
+/// Запускает сервер и пишет сообщения о его состоянии в `output` каждые три секунды.
+/// После Ctrl+C дожидается завершения рабочего потока и сбрасывает буфер вывода.
+///
+/// Возвращает ошибку установки обработчика сигнала, записи вывода или завершения рабочего потока.
 pub fn run(output: &mut (impl Write + Send)) -> Result<(), Box<dyn Error>> {
   let (stop, shutdown): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
   ctrlc::set_handler(move || {

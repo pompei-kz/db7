@@ -4,19 +4,25 @@ pub(crate) const HEADER_FIELDS: usize = 9;
 pub(crate) const NO_SEGMENT: u64 = u64::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct SegmentIndex(pub u64);
+pub struct SegmentIndex(
+  /// Номер сегмента внутри набора файлов, считая с нуля.
+  pub u64,
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SegmentState {
   Allocated,
   Free {
+    /// Следующий свободный сегмент в этом наборе. В конце списка — `None`.
     next_free_segment: Option<SegmentIndex>,
   },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SegmentHeader {
+  /// Состояние сегмента и, если он свободен, ссылка на следующий свободный сегмент.
   pub state: SegmentState,
+  /// Количество кортежей в сегменте. Для свободного сегмента равно нулю.
   pub tuple_count: u32,
 }
 
@@ -86,11 +92,15 @@ impl SegmentHeader {
   }
 }
 
-/// A validated view of an allocated segment.
+/// Проверенное представление выделенного сегмента.
 pub struct Segment<'a> {
+  /// Полный буфер сегмента вместе с заголовком и массивом ссылок.
   bytes: &'a [u8],
+  /// Размер заголовка в байтах и смещение начала массива ссылок.
   header_size: usize,
+  /// Ширина одной ссылки на кортеж в байтах.
   width: usize,
+  /// Проверенное количество кортежей, доступных по индексу.
   count: usize,
 }
 
@@ -128,14 +138,18 @@ impl<'a> Segment<'a> {
     Ok(segment)
   }
 
+  /// Возвращает число кортежей в сегменте.
   pub fn tuple_count(&self) -> usize {
     self.count
   }
 
+  /// Возвращает байты кортежа по индексу, считая с нуля.
+  /// Если индекс выходит за границы массива ссылок, возвращает `None`.
   pub fn tuple(&self, index: usize) -> Option<&'a [u8]> {
     self.tuple_range(index).map(|range| &self.bytes[range])
   }
 
+  /// Возвращает байты всего сегмента, включая заголовок и массив ссылок на кортежи.
   pub fn bytes(&self) -> &'a [u8] {
     self.bytes
   }

@@ -3,6 +3,7 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 #[command(about = "Набор команд db7")]
 pub struct Arguments {
+  /// Команда, выбранная пользователем. При отсутствии команды выводится общая справка.
   #[command(subcommand)]
   pub command: Option<Command>,
 }

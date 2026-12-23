@@ -20,19 +20,26 @@ use crate::{
 const META_PREFIX_BYTES: usize = 13;
 const HEAD_BYTES: usize = 8;
 
-/// The common fields encoded in the first 13 bytes of a line's metadata.
+/// Общие поля метаданных линии, занимающие первые 13 байт файла.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DataLineMeta {
+  /// Числовой код структуры хранения линии.
   pub struct_type: u16,
+  /// Размер одного сегмента в байтах, одинаковый для всех наборов линии.
   pub segment_size_bytes: u32,
+  /// Максимальное число сегментов в одном файле набора.
   pub segment_count_on_file: u32,
+  /// Порядок байтов для пользовательских данных, формат которых использует это поле. `0` — little-endian, `1` — big-endian.
   pub data_byte_order: u8,
+  /// Фиксированный размер заголовка сегмента в байтах для данного типа линии.
   pub segment_header_size_bytes: u16,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct LineOptions {
+  /// Размер создаваемого сегмента в байтах. Допустимы степени двойки от 1 КиБ до 1 МиБ включительно.
   pub segment_size_bytes: u32,
+  /// Положительное максимальное число сегментов в одном файле набора.
   pub segment_count_on_file: u32,
 }
 
@@ -45,28 +52,38 @@ impl Default for LineOptions {
   }
 }
 
-/// Type-specific information needed to locate segment files and free-list heads.
+/// Раскладка сегментных файлов и голов списков для конкретного типа линии.
 pub trait DataLineLayout: Send + Sync + 'static {
   type SegmentSet: Copy + Eq + Send + Sync + 'static;
   const STRUCT_TYPE: u16;
   const SEGMENT_HEADER_SIZE_BYTES: u16;
-  /// Each set occupies one 8-byte free-list head in the stated order.
+  /// Каждый набор занимает одно восьмибайтовое поле головы в указанном порядке.
   const SEGMENT_SETS: &'static [Self::SegmentSet];
-  /// Includes the final dot before the file index.
+  /// Возвращает префикс имени файла для линии и набора, включая точку перед номером файла.
   fn file_prefix(id: u32, set: Self::SegmentSet) -> String;
 }
 
-/// An exclusively opened line. Call `flush` before dropping it to persist dirty segments.
+/// Монопольно открытая линия данных. Перед освобождением объекта вызовите [`Self::flush`], чтобы записать изменённые сегменты.
 pub struct DataLine<L: DataLineLayout> {
+  /// Канонический путь к каталогу, содержащему файлы линии.
   directory: PathBuf,
+  /// Идентификатор линии и префикс имён её файлов.
   id: u32,
+  /// Общий заголовок метаданных с параметрами сегментов.
   meta: DataLineMeta,
+  /// Головы свободных списков и число сегментов в порядке `L::SEGMENT_SETS`.
   sets: Vec<SetState>,
+  /// Открытый файл метаданных, удерживающий монопольную блокировку линии.
   lease: Arc<File>,
+  /// Блокировка, сериализующая дисковые операции линии вне кеша.
   disk_gate: Arc<Mutex<()>>,
+  /// Общее зеркало, через которое линия работает с буферами сегментов.
   cache: Arc<SegmentCacheMirror>,
+  /// Идентификатор этого открытия линии в зеркале сегментов.
   cache_line: u64,
+  /// Признак незавершённого обновления, после которого требуется восстановить состояние линии.
   recovery_needed: bool,
+  /// Маркер типа раскладки линии для параметра `L`.
   layout: PhantomData<L>,
 }
 
@@ -113,6 +130,11 @@ impl DataLineMeta {
 }
 
 impl<L: DataLineLayout> DataLine<L> {
+  /// Создаёт метаданные линии с идентификатором `id` в существующем каталоге и открывает линию монопольно.
+  /// Порядок байтов пользовательских данных берётся из настроек платформы.
+  ///
+  /// Возвращает ошибку, если параметры или размер кеша недопустимы, файлы линии уже существуют
+  /// либо запись не удалась.
   pub async fn create(
     directory: impl AsRef<Path>,
     id: u32,
@@ -157,6 +179,9 @@ impl<L: DataLineLayout> DataLine<L> {
     Ok(Self::new(directory, id, meta, lease, cache))
   }
 
+  /// Открывает существующую линию монопольно, проверяет её метаданные и восстанавливает списки свободных сегментов.
+  ///
+  /// Возвращает ошибку, если линия уже открыта, размер кеша меньше сегмента или файлы отсутствуют либо повреждены.
   pub async fn open(
     directory: impl AsRef<Path>,
     id: u32,
@@ -208,24 +233,34 @@ impl<L: DataLineLayout> DataLine<L> {
     }
   }
 
+  /// Возвращает копию общего заголовка метаданных линии.
   pub fn metadata(&self) -> DataLineMeta {
     self.meta
   }
 
+  /// Возвращает путь к файлу описания структуры `<id>.struct`. Метод не проверяет существование файла.
   pub fn structure_path(&self) -> PathBuf {
     self.directory.join(format!("{}.struct", self.id))
   }
 
+  /// Возвращает число сегментов в указанном наборе, включая свободные.
+  /// Возвращает ошибку для неизвестного набора или линии, которой требуется восстановление.
   pub fn segment_count(&self, set: L::SegmentSet) -> io::Result<u64> {
     self.ensure_ready()?;
     Ok(self.sets[self.set_position(set)?].count)
   }
 
+  /// Возвращает индекс первого свободного сегмента набора. Пустому списку соответствует `None`.
+  /// Возвращает ошибку для неизвестного набора или линии, которой требуется восстановление.
   pub fn free_head(&self, set: L::SegmentSet) -> io::Result<Option<SegmentIndex>> {
     self.ensure_ready()?;
     Ok(self.sets[self.set_position(set)?].head)
   }
 
+  /// Получает выделенный сегмент из кеша и передаёт его проверенное представление в `read`.
+  /// Сегмент остаётся закреплённым в кеше до завершения вызова.
+  ///
+  /// Возвращает ошибку для свободного сегмента, неверного адреса, неверного формата или сбоя ввода-вывода.
   pub async fn read_segment<T>(
     &self,
     set: L::SegmentSet,
@@ -240,7 +275,10 @@ impl<L: DataLineLayout> DataLine<L> {
       .await
   }
 
-  /// Replace the packed tuples of an allocated segment in the cache.
+  /// Заменяет содержимое выделенного сегмента переданными кортежами и помечает его изменённым.
+  /// Для принудительной записи на диск вызовите [`Self::flush`].
+  ///
+  /// Возвращает ошибку, если сегмент свободен, данные не помещаются или хотя бы один кортеж пуст.
   pub async fn write_tuples(
     &mut self,
     set: L::SegmentSet,
@@ -261,6 +299,10 @@ impl<L: DataLineLayout> DataLine<L> {
     Ok(())
   }
 
+  /// Выделяет пустой сегмент в указанном наборе. Сначала переиспользует голову списка свободных
+  /// сегментов и только при пустом списке расширяет набор файлов. Возвращает индекс сегмента внутри набора.
+  ///
+  /// Ошибка может возникнуть при восстановлении, чтении или сохранении метаданных.
   pub async fn allocate_segment(&mut self, set: L::SegmentSet) -> io::Result<SegmentIndex> {
     self.recover_if_needed().await?;
     let position: usize = self.set_position(set)?;
@@ -319,7 +361,10 @@ impl<L: DataLineLayout> DataLine<L> {
     Ok(index)
   }
 
-  /// Return an empty segment. The caller must already have removed its live references.
+  /// Возвращает пустой выделенный сегмент в список свободных сегментов указанного набора.
+  /// Вызывающая сторона обязана заранее удалить все действующие ссылки на сегмент.
+  ///
+  /// Возвращает ошибку при повторном освобождении, наличии кортежей, неверном адресе или сбое записи.
   pub async fn release_segment(
     &mut self,
     set: L::SegmentSet,
@@ -345,11 +390,15 @@ impl<L: DataLineLayout> DataLine<L> {
     Ok(())
   }
 
+  /// Записывает и синхронизирует с диском изменённые сегменты этой линии.
+  /// При необходимости сначала восстанавливает список свободных сегментов. Ошибка записи передаётся вызывающей стороне.
   pub async fn flush(&mut self) -> io::Result<()> {
     self.recover_if_needed().await?;
     self.cache.flush_line(self.cache_line).await
   }
 
+  /// Сверяет списки свободных сегментов с дисковыми заголовками и перестраивает неисправные списки.
+  /// Возвращает ошибку, если проверку или корректировку метаданных невозможно завершить.
   pub async fn recover(&mut self) -> io::Result<()> {
     self.recovery_needed = true;
     self.cache.flush_line(self.cache_line).await?;
