@@ -12,6 +12,8 @@ Use the indentation configured in `rustfmt.toml`, `snake_case` for modules and f
 
 Give every local `let` binding an explicit type. For destructuring, annotate the type of the whole pattern. Bindings in `for`, `match`, `if let`, and `while let` take their types from the expression because Rust does not allow type annotations on those patterns.
 
+Give every closure parameter an explicit type, including ignored parameters. For a destructured parameter, annotate the type of the whole pattern, as in `|(index, item): (usize, &Item)|`.
+
 Put all tests in separate files named `<tested_file_stem>_aatst.rs`. For example, tests for `segment.rs` go in `segment_aatst.rs`. Keep unit test files beside the code they cover and declare their modules with `#[cfg(test)]` and `#[path = "segment_aatst.rs"]` using the actual filename. Place integration test files in the package's `tests/` directory. Add a regression test when fixing behavior the suite does not cover.
 
 Name tests for a specific method as `<method_name>__<behavior_description>`, with exactly two underscores after the method name. For example, `allocate_segment__reuses_free_segment` tests `allocate_segment`. For a test covering a broader scenario, use a descriptive name such as `reuses_empty_segments_after_reopen`.
