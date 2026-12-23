@@ -97,7 +97,7 @@ impl Index {
 /// Общее зеркало сегментов открытых линий с ограничением размера буферов.
 pub struct SegmentCacheMirror {
   /// Предельный суммарный размер буферов и резервов в байтах.
-  capacity: usize,
+  segment_memory_limit_bytes: usize,
   /// Файловая система линий, обслуживаемых этим зеркалом.
   file_system: Arc<dyn FileSystem>,
   /// Индекс слотов и учёт памяти под короткой блокировкой.
@@ -109,15 +109,16 @@ pub struct SegmentCacheMirror {
 impl SegmentCacheMirror {
   /// Создаёт пустое зеркало сегментов.
   ///
-  /// `capacity_bytes` задаёт общий предел в байтах для буферов и резервов под загрузки.
-  pub fn new(capacity_bytes: usize) -> Self {
-    Self::with_file_system(capacity_bytes, Arc::new(OsFileSystem))
+  /// `segment_memory_limit_bytes` задаёт общий лимит памяти в байтах для буферов сегментов и резервов под загрузку.
+  pub fn new(segment_memory_limit_bytes: usize) -> Self {
+    Self::with_file_system(segment_memory_limit_bytes, Arc::new(OsFileSystem))
   }
 
-  /// Создаёт зеркало с заданным пределом памяти и файловой системой для всех его линий.
-  pub fn with_file_system(capacity_bytes: usize, file_system: Arc<dyn FileSystem>) -> Self {
+  /// Создаёт зеркало с заданной файловой системой для всех его линий.
+  /// `segment_memory_limit_bytes` задаёт общий лимит памяти в байтах для буферов сегментов и резервов под загрузку.
+  pub fn with_file_system(segment_memory_limit_bytes: usize, file_system: Arc<dyn FileSystem>) -> Self {
     Self {
-      capacity: capacity_bytes,
+      segment_memory_limit_bytes,
       file_system,
       index: Mutex::new(Index::default()),
       changed: Event::new(),
@@ -126,7 +127,7 @@ impl SegmentCacheMirror {
 
   /// Возвращает предел памяти для буферов сегментов в байтах.
   pub fn capacity_bytes(&self) -> usize {
-    self.capacity
+    self.segment_memory_limit_bytes
   }
 
   /// Возвращает суммарный размер буферов сегментов в кеше и резервов под текущие загрузки в байтах.
@@ -183,7 +184,7 @@ impl SegmentCacheMirror {
   /// Возвращает ошибку, если один сегмент превышает бюджет кеша либо чтение или
   /// запись при вытеснении завершились неудачно.
   pub(crate) async fn get(self: &Arc<Self>, key: &SegmentKey, size: usize, owner: &Arc<dyn StorageFile>) -> io::Result<Pin> {
-    if size > self.capacity {
+    if size > self.segment_memory_limit_bytes {
       return Err(io::Error::new(io::ErrorKind::InvalidInput, "segment exceeds cache capacity"));
     }
 
@@ -210,7 +211,7 @@ impl SegmentCacheMirror {
       return Request::Ready(self.pin(index.record_access(key)));
     }
 
-    if size <= self.capacity - index.used {
+    if size <= self.segment_memory_limit_bytes - index.used {
       index.used += size;
       index.entries.insert(
         key.clone(),
