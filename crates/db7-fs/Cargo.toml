@@ -5,3 +5,6 @@ edition.workspace = true
 
 [features]
 test-support = []
+
+[dev-dependencies]
+tempfile = "3"

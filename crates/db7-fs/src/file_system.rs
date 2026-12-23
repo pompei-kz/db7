@@ -84,3 +84,7 @@ impl StorageFile for OsFile {
     self.file.lock().unwrap().try_lock().map_err(io::Error::from)
   }
 }
+
+#[cfg(test)]
+#[path = "file_system_aatst.rs"]
+mod tests;
