@@ -22,6 +22,8 @@ Document every test function in Russian with a `///` comment above its test attr
 
 Structure each test in three phases. Prepare the initial state, call the logic under test, then check the result. Put two consecutive lines containing only `//` immediately before the call block and two immediately after it. Add one blank line before the opening pair and one after the closing pair.
 
+Separate logical groups of statements in the setup and verification phases with blank lines. Keep statements for the same setup step or expected outcome together. Use a comment when it explains a scenario detail that the code alone does not make clear. Add line-by-line comments only when explicitly requested.
+
 ```rust
 let input: &[u8] = b"";
 
