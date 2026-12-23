@@ -10,6 +10,7 @@ use crate::{
   segment::{index_width, invalid},
 };
 
+/// Состояние одного набора сегментных файлов, необходимое для выделения и освобождения сегментов.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct SetState {
   /// Голова списка свободных сегментов этого набора. Для пустого списка — `None`.
@@ -18,6 +19,9 @@ pub(crate) struct SetState {
   pub(crate) count: u64,
 }
 
+/// Возвращает отсортированные номера файлов набора в каталоге `directory`.
+/// `prefix` — часть имени до номера, включая последнюю точку.
+/// Возвращает ошибку при пропуске номера, неверной записи числа или сбое чтения каталога.
 pub(crate) fn file_indices(directory: &Path, prefix: &str) -> io::Result<Vec<u64>> {
   let mut files: Vec<u64> = Vec::new();
 
@@ -42,6 +46,10 @@ pub(crate) fn file_indices(directory: &Path, prefix: &str) -> io::Result<Vec<u64
   Ok(files)
 }
 
+/// Проверяет файлы и заголовки сегментов набора в `directory` по префиксу имени `prefix`.
+/// `meta` задаёт размеры и число сегментов на файл, `head` — сохранённую голову списка.
+/// При повреждении цепочки перестраивает её по свободным сегментам и возвращает новую голову.
+/// Вызывающая сторона сохраняет голову в метаданных. Ошибки чтения и записи передаются ей.
 pub(crate) fn scan(directory: &Path, prefix: &str, meta: DataLineMeta, head: Option<SegmentIndex>) -> io::Result<SetState> {
   let files: Vec<u64> = file_indices(directory, prefix)?;
   let size: u64 = u64::from(meta.segment_size_bytes);

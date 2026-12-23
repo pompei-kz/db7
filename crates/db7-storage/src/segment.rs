@@ -1,23 +1,30 @@
 use std::{io, ops::Range};
 
+/// Суммарная ширина полей состояния и ссылки в начале заголовка, в байтах.
 pub(crate) const HEADER_FIELDS: usize = 9;
+/// Дисковое значение, обозначающее отсутствие ссылки на сегмент.
 pub(crate) const NO_SEGMENT: u64 = u64::MAX;
 
+/// Индекс сегмента в пределах одного набора файлов.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SegmentIndex(
   /// Номер сегмента внутри набора файлов, считая с нуля.
   pub u64,
 );
 
+/// Состояние выделения сегмента, записанное в его заголовке.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SegmentState {
+  /// Сегмент выделен. Он может содержать кортежи или быть пустым.
   Allocated,
+  /// Сегмент свободен и входит в список для повторного выделения.
   Free {
     /// Следующий свободный сегмент в этом наборе. В конце списка — `None`.
     next_free_segment: Option<SegmentIndex>,
   },
 }
 
+/// Декодированные служебные поля сегмента.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SegmentHeader {
   /// Состояние сегмента и, если он свободен, ссылка на следующий свободный сегмент.
@@ -26,22 +33,28 @@ pub struct SegmentHeader {
   pub tuple_count: u32,
 }
 
+/// Создаёт ошибку формата данных с сообщением `message`.
 pub(crate) fn invalid(message: &'static str) -> io::Error {
   io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+/// Создаёт ошибку недопустимого аргумента с сообщением `message`.
 pub(crate) fn bad_input(message: &'static str) -> io::Error {
   io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
+/// Декодирует дисковую ссылку `value`. Признак отсутствия ссылки преобразуется в `None`.
 pub(crate) fn decode_index(value: u64) -> Option<SegmentIndex> {
   (value != NO_SEGMENT).then_some(SegmentIndex(value))
 }
 
+/// Кодирует индекс сегмента `index`, используя [`NO_SEGMENT`] для `None`.
 pub(crate) fn encode_index(index: Option<SegmentIndex>) -> u64 {
   index.map_or(NO_SEGMENT, |index| index.0)
 }
 
+/// Определяет ширину ссылки на кортеж по размеру сегмента `size` в байтах.
+/// Такая же ширина используется для числа кортежей.
 pub(crate) fn index_width(size: usize) -> usize {
   if size <= 65_536 { 2 } else { 3 }
 }
@@ -57,6 +70,8 @@ fn write_small(bytes: &mut [u8], value: usize) {
 }
 
 impl SegmentHeader {
+  /// Читает заголовок из `bytes`. `width` — ширина поля числа кортежей в байтах.
+  /// Возвращает ошибку при усечённом заголовке или недопустимом сочетании его полей.
   pub(crate) fn decode(bytes: &[u8], width: usize) -> io::Result<Self> {
     if bytes.len() < HEADER_FIELDS + width {
       return Err(invalid("short segment header"));
@@ -74,6 +89,8 @@ impl SegmentHeader {
     Ok(Self { state, tuple_count })
   }
 
+  /// Записывает заголовок в `bytes`, обнуляя резерв. `width` — ширина поля числа кортежей в байтах.
+  /// Вызывающая сторона передаёт буфер полного заголовка и число кортежей, помещающееся в поле.
   pub(crate) fn write(self, bytes: &mut [u8], width: usize) {
     bytes.fill(0);
     let next: Option<SegmentIndex> = match self.state {
@@ -102,6 +119,8 @@ pub struct Segment<'a> {
 }
 
 impl<'a> Segment<'a> {
+  /// Проверяет заголовок и смещения кортежей в полном буфере сегмента `bytes`.
+  /// `header_size` задаёт размер заголовка в байтах. Свободный сегмент или повреждённая раскладка дают ошибку.
   pub(crate) fn decode(bytes: &'a [u8], header_size: usize) -> io::Result<Self> {
     let width: usize = index_width(bytes.len());
     let header: SegmentHeader = SegmentHeader::decode(bytes.get(..header_size).ok_or_else(|| invalid("short segment"))?, width)?;
@@ -160,6 +179,8 @@ impl<'a> Segment<'a> {
   }
 }
 
+/// Проверяет, что непустые кортежи `tuples` и ссылки на них помещаются в сегмент.
+/// `size` — полный размер сегмента, `header_size` — размер его заголовка. Оба заданы в байтах.
 pub(crate) fn check_tuples(size: usize, header_size: usize, tuples: &[&[u8]]) -> io::Result<()> {
   let width: usize = index_width(size);
   let available: usize = size - header_size;
@@ -177,6 +198,8 @@ pub(crate) fn check_tuples(size: usize, header_size: usize, tuples: &[&[u8]]) ->
   Ok(())
 }
 
+/// Заменяет кортежи в полном буфере сегмента `bytes` и обновляет заголовок и массив ссылок.
+/// `header_size` задаёт размер заголовка в байтах. `tuples` должны пройти [`check_tuples`] до записи.
 pub(crate) fn write_tuples(bytes: &mut [u8], header_size: usize, tuples: &[&[u8]]) {
   let width: usize = index_width(bytes.len());
   let size: usize = bytes.len();

@@ -84,6 +84,7 @@ fn panel(title: &str) -> Block<'_> {
   Block::bordered().title(title).border_style(Style::default().fg(Color::DarkGray))
 }
 
+/// При освобождении восстанавливает режим терминала, основной экран и видимость курсора.
 struct RestoreTerminal;
 
 impl Drop for RestoreTerminal {

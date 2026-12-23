@@ -15,7 +15,9 @@ use crate::{
   segment_cache::{Pin, SegmentKey},
 };
 
+/// Размер общего префикса метаданных линии в байтах.
 const META_PREFIX_BYTES: usize = 13;
+/// Размер одной ссылки на голову списка свободных сегментов в байтах.
 const HEAD_BYTES: usize = 8;
 
 /// Общие поля метаданных линии, занимающие первые 13 байт файла.
@@ -33,6 +35,7 @@ pub struct DataLineMeta {
   pub segment_header_size_bytes: u16,
 }
 
+/// Размеры сегмента и файла, задаваемые при создании линии данных.
 #[derive(Clone, Copy, Debug)]
 pub struct LineOptions {
   /// Размер создаваемого сегмента в байтах. Допустимы степени двойки от 1 КиБ до 1 МиБ включительно.
@@ -42,6 +45,7 @@ pub struct LineOptions {
 }
 
 impl Default for LineOptions {
+  /// Задаёт сегменты по 8 КиБ и до 131 072 сегментов на файл (1 ГиБ).
   fn default() -> Self {
     Self {
       segment_size_bytes: 8192,
@@ -52,12 +56,15 @@ impl Default for LineOptions {
 
 /// Раскладка сегментных файлов и голов списков для конкретного типа линии.
 pub trait DataLineLayout: Send + Sync + 'static {
+  /// Тип идентификатора набора сегментных файлов.
   type SegmentSet: Copy + Eq + Send + Sync + 'static;
+  /// Код структуры хранения в метаданных линии.
   const STRUCT_TYPE: u16;
+  /// Фиксированный размер заголовка сегмента в байтах.
   const SEGMENT_HEADER_SIZE_BYTES: u16;
   /// Каждый набор занимает одно восьмибайтовое поле головы в указанном порядке.
   const SEGMENT_SETS: &'static [Self::SegmentSet];
-  /// Возвращает префикс имени файла для линии и набора, включая точку перед номером файла.
+  /// Возвращает префикс имени файла линии `id` для набора `set`, включая точку перед номером файла.
   fn file_prefix(id: u32, set: Self::SegmentSet) -> String;
 }
 

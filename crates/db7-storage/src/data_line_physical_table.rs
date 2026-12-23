@@ -6,12 +6,16 @@ use std::{
 
 use crate::{DataLine, DataLineLayout, LineOptions, Segment, SegmentCacheMirror, SegmentIndex};
 
+/// Набор сегментных файлов физической таблицы. Каждый набор имеет собственную нумерацию сегментов.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PhysicalTableSegmentSet {
+  /// Основные сегменты таблицы в файлах `<id>.N`.
   Data,
+  /// Сегменты с вынесенными значениями в файлах `<id>.appendix.N`.
   Appendix,
 }
 
+/// Раскладка линии физической таблицы. Задаёт код типа, заголовок сегмента и имена файлов обоих наборов.
 #[derive(Clone, Copy, Debug)]
 pub struct PhysicalTableLayout;
 

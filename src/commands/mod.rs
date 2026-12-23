@@ -1,5 +1,6 @@
 use clap::{Parser, Subcommand};
 
+/// Аргументы командной строки исполняемого файла `db7`.
 #[derive(Parser)]
 #[command(about = "Набор команд db7")]
 pub struct Arguments {
@@ -8,6 +9,7 @@ pub struct Arguments {
   pub command: Option<Command>,
 }
 
+/// Подкоманды, которые `db7` передаёт серверу или одному из клиентов.
 #[derive(Subcommand)]
 pub enum Command {
   /// Запустить сервер.
