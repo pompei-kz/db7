@@ -189,3 +189,7 @@ impl Drop for MemoryFile {
     }
   }
 }
+
+#[cfg(test)]
+#[path = "memory_aatst.rs"]
+mod tests;
