@@ -7,7 +7,8 @@ fn key(path: PathBuf, offset: u64) -> SegmentKey {
 }
 
 #[tokio::test]
-async fn concurrent_requests_share_a_slot_and_wait_for_budget() -> io::Result<()> {
+#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+async fn get__shares_slot_and_waits_for_budget() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let path: PathBuf = directory.path().join("segments");
   fs::write(&path, [1, 2, 3, 4, 5, 6, 7, 8])?;
@@ -41,7 +42,8 @@ async fn concurrent_requests_share_a_slot_and_wait_for_budget() -> io::Result<()
 }
 
 #[tokio::test]
-async fn evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io::Result<()> {
+#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+async fn get__evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let path: PathBuf = directory.path().join("segments");
   fs::write(&path, [0; 12])?;
@@ -58,11 +60,13 @@ async fn evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io::Res
     .await?
     .modify(|bytes| bytes.copy_from_slice(&[7; 4]))
     .await;
+
   //
   //
   drop(cache.get(&third, 4, &owner).await?);
   //
   //
+
   assert!(cache.index().entries.contains_key(&first));
   assert!(!cache.index().entries.contains_key(&second));
   assert_eq!(fs::read(path)?, [0, 0, 0, 0, 7, 7, 7, 7, 0, 0, 0, 0]);
@@ -70,7 +74,8 @@ async fn evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io::Res
 }
 
 #[tokio::test]
-async fn errors_keep_dirty_slots_and_failed_reads_release_their_reservation() -> io::Result<()> {
+#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+async fn get__keeps_dirty_slots_and_releases_failed_read_reservations() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let path: PathBuf = directory.path().join("segments");
   fs::write(&path, [0; 8])?;
@@ -105,7 +110,8 @@ async fn errors_keep_dirty_slots_and_failed_reads_release_their_reservation() ->
 }
 
 #[tokio::test]
-async fn cancelled_operations_release_reservations_and_restore_eviction_candidates() -> io::Result<()> {
+#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+async fn request__releases_reservations_and_restores_candidates_when_cancelled() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let path: PathBuf = directory.path().join("segments");
   fs::write(&path, [0; 8])?;
@@ -113,6 +119,7 @@ async fn cancelled_operations_release_reservations_and_restore_eviction_candidat
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(4));
   let first: SegmentKey = key(path.clone(), 0);
   let second: SegmentKey = key(path, 4);
+
   //
   //
   let cancelled_load: Request = cache.request(&first, 4);
@@ -133,6 +140,7 @@ async fn cancelled_operations_release_reservations_and_restore_eviction_candidat
     .map_err(io::Error::other)?;
   //
   //
+
   assert!(was_loading);
   assert_eq!(reserved_after_cancel, 0);
   assert!(was_evicting);
@@ -142,7 +150,8 @@ async fn cancelled_operations_release_reservations_and_restore_eviction_candidat
 }
 
 #[tokio::test]
-async fn evicts_the_oldest_slot_when_access_counts_match() -> io::Result<()> {
+#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+async fn get__evicts_oldest_slot_when_access_counts_match() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let path: PathBuf = directory.path().join("segments");
   fs::write(&path, [0; 12])?;
@@ -153,11 +162,13 @@ async fn evicts_the_oldest_slot_when_access_counts_match() -> io::Result<()> {
   let incoming: SegmentKey = key(path, 8);
   drop(cache.get(&older, 4, &owner).await?);
   drop(cache.get(&newer, 4, &owner).await?);
+
   //
   //
   drop(cache.get(&incoming, 4, &owner).await?);
   //
   //
+
   assert!(!cache.index().entries.contains_key(&older));
   assert!(cache.index().entries.contains_key(&newer));
   Ok(())

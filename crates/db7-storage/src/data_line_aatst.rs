@@ -18,6 +18,7 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(2048));
   let expected_structure: PathBuf = directory.path().join("75.struct");
+
   //
   //
   let mut table: PhysicalTable = PhysicalTable::create(directory.path(), 75, options(), cache.clone()).await?;
@@ -51,6 +52,7 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   let data_size_after_extension: u64 = fs::metadata(directory.path().join("75.1"))?.len();
   //
   //
+
   assert_eq!(structure_path, expected_structure);
   assert_eq!(initial_head, None);
   assert_eq!(allocated, [0, 1, 2, 0, 1, 2].map(SegmentIndex));
@@ -85,6 +87,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
     let index: SegmentIndex = table.allocate_segment(Data).await?;
     let large: Vec<u8> = vec![7; size / 2 + 10];
     let oversized: Vec<u8> = vec![0; size];
+
     //
     //
     table.write_tuples(Data, index, &[b"first", &large, b"last"]).await?;
@@ -100,6 +103,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
       .await?;
     //
     //
+
     assert!(release.is_err());
     assert!(oversized_write.is_err());
     assert_eq!(count, 3);
@@ -112,7 +116,8 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
 }
 
 #[tokio::test]
-async fn rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated_segments() -> io::Result<()> {
+#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated_segments() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(1024));
   let mut table: PhysicalTable = PhysicalTable::create(directory.path(), 4, options(), cache.clone()).await?;
@@ -132,6 +137,7 @@ async fn rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated_segme
   let mut bytes: Vec<u8> = fs::read(&file)?;
   bytes[1..9].copy_from_slice(&0u64.to_le_bytes());
   fs::write(file, bytes)?;
+
   //
   //
   let mut table: PhysicalTable = PhysicalTable::open(directory.path(), 4, cache).await?;
@@ -142,15 +148,18 @@ async fn rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated_segme
   ];
   //
   //
+
   assert_eq!(allocated, [2, 0, 3].map(SegmentIndex));
   Ok(())
 }
 
 #[tokio::test]
-async fn prevents_simultaneous_ownership_and_rejects_truncated_meta() -> io::Result<()> {
+#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+async fn open__rejects_simultaneous_ownership_and_truncated_meta() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::new(1024));
   let table: PhysicalTable = PhysicalTable::create(directory.path(), 1, options(), cache.clone()).await?;
+
   //
   //
   let duplicate_error: Option<io::Error> = PhysicalTable::open(directory.path().join("."), 1, cache.clone()).await.err();
@@ -162,6 +171,7 @@ async fn prevents_simultaneous_ownership_and_rejects_truncated_meta() -> io::Res
   let truncated: io::Result<PhysicalTable> = PhysicalTable::open(directory.path(), 1, cache).await;
   //
   //
+
   assert!(duplicate_error.is_some());
   assert!(truncated.is_err());
   Ok(())
