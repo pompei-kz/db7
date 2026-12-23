@@ -31,7 +31,7 @@ fn shows_help_for_each_command_and_resolves_server_alias() {
 
   //
   //
-  let outputs: [Output; 4] = commands.map(|command| db7(&["help", command]));
+  let outputs: [Output; 4] = commands.map(|command: &str| db7(&["help", command]));
   let alias: Output = db7(&["help", "s"]);
   //
   //

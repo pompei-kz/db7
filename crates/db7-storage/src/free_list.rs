@@ -27,20 +27,22 @@ pub(crate) fn file_indices(directory: &Path, prefix: &str) -> io::Result<Vec<u64
 
   for entry in fs::read_dir(directory)? {
     let name: std::ffi::OsString = entry?.file_name();
-    let Some(suffix): Option<&str> = name.to_str().and_then(|name| name.strip_prefix(prefix)) else {
+    let Some(suffix): Option<&str> = name.to_str().and_then(|name: &str| name.strip_prefix(prefix)) else {
       continue;
     };
-    if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+    if suffix.is_empty() || !suffix.bytes().all(|byte: u8| byte.is_ascii_digit()) {
       continue;
     }
-    let index: u64 = suffix.parse::<u64>().map_err(|_| invalid("invalid segment file index"))?;
+    let index: u64 = suffix
+      .parse::<u64>()
+      .map_err(|_: std::num::ParseIntError| invalid("invalid segment file index"))?;
     if suffix != index.to_string() {
       return Err(invalid("segment file index is not canonical"));
     }
     files.push(index);
   }
   files.sort_unstable();
-  if files.iter().enumerate().any(|(i, &file)| file != i as u64) {
+  if files.iter().enumerate().any(|(i, &file): (usize, &u64)| file != i as u64) {
     return Err(invalid("gap in segment file numbering"));
   }
   Ok(files)

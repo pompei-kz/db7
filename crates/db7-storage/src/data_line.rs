@@ -252,7 +252,7 @@ impl<L: DataLineLayout> DataLine<L> {
     self.ensure_ready()?;
     let position: usize = self.set_position(set)?;
     let pin: Pin = self.pin(position, index).await?;
-    pin.read(|bytes| Segment::decode(bytes, self.header_size()).map(read)).await
+    pin.read(|bytes: &[u8]| Segment::decode(bytes, self.header_size()).map(read)).await
   }
 
   /// Заменяет содержимое выделенного сегмента переданными кортежами и помечает его изменённым.
@@ -265,8 +265,12 @@ impl<L: DataLineLayout> DataLine<L> {
     let header_size: usize = self.header_size();
     segment::check_tuples(self.segment_size(), header_size, tuples)?;
     let pin: Pin = self.pin(position, index).await?;
-    pin.read(|bytes| Segment::decode(bytes, header_size).map(|_| ())).await?;
-    pin.modify(|bytes| segment::write_tuples(bytes, header_size, tuples)).await;
+    pin
+      .read(|bytes: &[u8]| Segment::decode(bytes, header_size).map(|_: Segment<'_>| ()))
+      .await?;
+    pin
+      .modify(|bytes: &mut [u8]| segment::write_tuples(bytes, header_size, tuples))
+      .await;
     Ok(())
   }
 
@@ -303,7 +307,7 @@ impl<L: DataLineLayout> DataLine<L> {
     allocated.write(&mut header, index_width(size));
     self.recovery_needed = true;
     self
-      .disk(move |_| {
+      .disk(move |_: &mut &File| {
         let mut file: File = OpenOptions::new().write(true).create(true).truncate(false).open(&key.path)?;
         if file.metadata()?.len() != key.offset {
           return Err(invalid("unexpected segment file length before extension"));
@@ -365,7 +369,7 @@ impl<L: DataLineLayout> DataLine<L> {
     let id: u32 = self.id;
     let meta: DataLineMeta = self.meta;
     let sets: Vec<SetState> = self
-      .disk(move |file| {
+      .disk(move |file: &mut &File| {
         let mut sets: Vec<SetState> = Vec::with_capacity(L::SEGMENT_SETS.len());
         for (position, &set) in L::SEGMENT_SETS.iter().enumerate() {
           let mut bytes: [u8; HEAD_BYTES] = [0; HEAD_BYTES];
@@ -403,7 +407,7 @@ impl<L: DataLineLayout> DataLine<L> {
   fn set_position(&self, set: L::SegmentSet) -> io::Result<usize> {
     L::SEGMENT_SETS
       .iter()
-      .position(|&entry| entry == set)
+      .position(|&entry: &L::SegmentSet| entry == set)
       .ok_or_else(|| bad_input("unknown segment set"))
   }
 
@@ -434,13 +438,13 @@ impl<L: DataLineLayout> DataLine<L> {
 
   async fn header(&self, pin: &Pin) -> io::Result<SegmentHeader> {
     pin
-      .read(|bytes| SegmentHeader::decode(&bytes[..self.header_size()], index_width(bytes.len())))
+      .read(|bytes: &[u8]| SegmentHeader::decode(&bytes[..self.header_size()], index_width(bytes.len())))
       .await
   }
 
   async fn write_header(&self, pin: Pin, header: SegmentHeader) -> io::Result<()> {
     pin
-      .modify(|bytes| {
+      .modify(|bytes: &mut [u8]| {
         let width: usize = index_width(bytes.len());
         header.write(&mut bytes[..self.header_size()], width);
       })
@@ -449,7 +453,7 @@ impl<L: DataLineLayout> DataLine<L> {
   }
 
   async fn publish_head(&mut self, position: usize, head: Option<SegmentIndex>) -> io::Result<()> {
-    self.disk(move |file| write_head(file, position, head)).await?;
+    self.disk(move |file: &mut &File| write_head(file, position, head)).await?;
     self.sets[position].head = head;
     Ok(())
   }
@@ -489,7 +493,7 @@ fn validate_layout<L: DataLineLayout>(id: u32) -> io::Result<()> {
       || !prefix.ends_with('.')
       || !prefix
         .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
+        .all(|byte: u8| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
       || prefixes.contains(&prefix)
     {
       return Err(bad_input("invalid or duplicate segment file prefix"));

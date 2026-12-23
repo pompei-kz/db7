@@ -29,7 +29,7 @@ async fn get__shares_slot_and_waits_for_budget() -> io::Result<()> {
   let pin: Pin = timeout(Duration::from_secs(2), cache.get(&second, 4, &owner))
     .await
     .map_err(io::Error::other)??;
-  let loaded: Vec<u8> = pin.read(|bytes| bytes.to_vec()).await;
+  let loaded: Vec<u8> = pin.read(|bytes: &[u8]| bytes.to_vec()).await;
   //
   //
 
@@ -58,7 +58,7 @@ async fn get__evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io
   cache
     .get(&second, 4, &owner)
     .await?
-    .modify(|bytes| bytes.copy_from_slice(&[7; 4]))
+    .modify(|bytes: &mut [u8]| bytes.copy_from_slice(&[7; 4]))
     .await;
 
   //
@@ -90,7 +90,7 @@ async fn get__keeps_dirty_slots_and_releases_failed_read_reservations() -> io::R
   //
   let failed_read: Option<io::Error> = cache.get(&beyond_end, 4, &owner).await.err();
   let bytes_after_failed_read: usize = cache.bytes_in_use();
-  cache.get(&first, 4, &owner).await?.modify(|bytes| bytes.fill(9)).await;
+  cache.get(&first, 4, &owner).await?.modify(|bytes: &mut [u8]| bytes.fill(9)).await;
   fs::rename(&path, &moved)?;
   let failed_eviction: Option<io::Error> = cache.get(&second, 4, &owner).await.err();
   let pin: Pin = cache.get(&first, 4, &owner).await?;
@@ -127,7 +127,7 @@ async fn request__releases_reservations_and_restores_candidates_when_cancelled()
   drop(cancelled_load);
   let reserved_after_cancel: usize = cache.bytes_in_use();
   let pin: Pin = cache.get(&first, 4, &owner).await?;
-  pin.modify(|bytes| bytes.fill(3)).await;
+  pin.modify(|bytes: &mut [u8]| bytes.fill(3)).await;
   drop(pin);
   let cancelled_eviction: Request = cache.request(&second, 4);
   let was_evicting: bool = matches!(&cancelled_eviction, Request::Evict(_));

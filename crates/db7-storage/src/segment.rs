@@ -50,7 +50,7 @@ pub(crate) fn decode_index(value: u64) -> Option<SegmentIndex> {
 
 /// Кодирует индекс сегмента `index`, используя [`NO_SEGMENT`] для `None`.
 pub(crate) fn encode_index(index: Option<SegmentIndex>) -> u64 {
-  index.map_or(NO_SEGMENT, |index| index.0)
+  index.map_or(NO_SEGMENT, |index: SegmentIndex| index.0)
 }
 
 /// Определяет ширину ссылки на кортеж по размеру сегмента `size` в байтах.
@@ -83,7 +83,7 @@ impl SegmentHeader {
       (1, next, 0) => SegmentState::Free { next_free_segment: next },
       _ => return Err(invalid("invalid segment state")),
     };
-    if bytes[9..bytes.len() - width].iter().any(|&byte| byte != 0) {
+    if bytes[9..bytes.len() - width].iter().any(|&byte: &u8| byte != 0) {
       return Err(invalid("invalid segment header reserve"));
     }
     Ok(Self { state, tuple_count })
@@ -157,7 +157,7 @@ impl<'a> Segment<'a> {
   /// Возвращает байты кортежа по индексу, считая с нуля.
   /// Если индекс выходит за границы массива ссылок, возвращает `None`.
   pub fn tuple(&self, index: usize) -> Option<&'a [u8]> {
-    self.tuple_range(index).map(|range| &self.bytes[range])
+    self.tuple_range(index).map(|range: Range<usize>| &self.bytes[range])
   }
 
   /// Возвращает байты всего сегмента, включая заголовок и массив ссылок на кортежи.

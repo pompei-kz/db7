@@ -146,7 +146,7 @@ impl SegmentCacheMirror {
   pub(crate) fn discard_line(&self, line: u64) {
     let mut index: MutexGuard<'_, Index> = self.index();
     let mut discarded: usize = 0;
-    index.entries.retain(|key, entry| {
+    index.entries.retain(|key: &SegmentKey, entry: &mut Entry| {
       if key.line == line && entry.pins == 0 && matches!(entry.state, EntryState::Ready(_)) {
         discarded += entry.size;
         false
@@ -219,9 +219,9 @@ impl SegmentCacheMirror {
     let candidate: Option<SegmentKey> = index
       .entries
       .iter()
-      .filter(|(_, entry)| entry.pins == 0 && matches!(entry.state, EntryState::Ready(_)))
-      .min_by_key(|(_, entry)| (entry.uses, entry.last))
-      .map(|(key, _)| key.clone());
+      .filter(|(_, entry): &(&SegmentKey, &Entry)| entry.pins == 0 && matches!(entry.state, EntryState::Ready(_)))
+      .min_by_key(|(_, entry): &(&SegmentKey, &Entry)| (entry.uses, entry.last))
+      .map(|(key, _): (&SegmentKey, &Entry)| key.clone());
     let Some(key): Option<SegmentKey> = candidate else {
       return Request::Wait;
     };
@@ -271,7 +271,7 @@ impl SegmentCacheMirror {
     if index
       .entries
       .iter()
-      .any(|(key, entry)| key.line == line && !matches!(entry.state, EntryState::Ready(_)))
+      .any(|(key, entry): (&SegmentKey, &Entry)| key.line == line && !matches!(entry.state, EntryState::Ready(_)))
     {
       return None;
     }
@@ -279,8 +279,8 @@ impl SegmentCacheMirror {
       index
         .entries
         .iter_mut()
-        .filter(|(key, _)| key.line == line)
-        .map(|(_, entry)| self.pin(entry))
+        .filter(|(key, _): &(&SegmentKey, &mut Entry)| key.line == line)
+        .map(|(_, entry): (&SegmentKey, &mut Entry)| self.pin(entry))
         .collect(),
     )
   }

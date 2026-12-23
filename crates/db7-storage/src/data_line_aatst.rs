@@ -97,8 +97,11 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
     drop(table);
     let table: PhysicalTable = PhysicalTable::open(directory.path(), 75, cache).await?;
     let (count, tuples): (usize, [Option<Vec<u8>>; 4]) = table
-      .read_segment(Data, index, |segment| {
-        (segment.tuple_count(), [0, 1, 2, 3].map(|i| segment.tuple(i).map(<[u8]>::to_vec)))
+      .read_segment(Data, index, |segment: crate::Segment<'_>| {
+        (
+          segment.tuple_count(),
+          [0, 1, 2, 3].map(|i: usize| segment.tuple(i).map(<[u8]>::to_vec)),
+        )
       })
       .await?;
     //
@@ -108,7 +111,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
     assert!(oversized_write.is_err());
     assert_eq!(count, 3);
     assert_eq!(
-      tuples.each_ref().map(|tuple| tuple.as_deref()),
+      tuples.each_ref().map(|tuple: &Option<Vec<u8>>| tuple.as_deref()),
       [Some(b"first".as_slice()), Some(large.as_slice()), Some(b"last".as_slice()), None]
     );
   }

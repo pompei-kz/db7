@@ -18,11 +18,11 @@ pub fn run(output: &mut (impl Write + Send)) -> Result<(), Box<dyn Error>> {
     let _ = stop.send(());
   })?;
 
-  thread::scope(|scope| {
+  thread::scope(|scope: &thread::Scope<'_, '_>| {
     scope
       .spawn(|| heartbeat(output, shutdown))
       .join()
-      .map_err(|_| io::Error::other("Поток сервера аварийно завершился."))?
+      .map_err(|_: Box<dyn std::any::Any + Send>| io::Error::other("Поток сервера аварийно завершился."))?
   })?;
 
   writeln!(output, "Сервер db7 завершает работу.")?;

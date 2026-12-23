@@ -33,7 +33,7 @@ pub fn run() -> io::Result<()> {
   let mut selected: usize = 0;
 
   loop {
-    terminal.draw(|frame| draw(frame, selected))?;
+    terminal.draw(|frame: &mut Frame<'_>| draw(frame, selected))?;
     if let Event::Key(key) = event::read()?
       && key.kind == KeyEventKind::Press
     {
