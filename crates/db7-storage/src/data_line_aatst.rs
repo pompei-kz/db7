@@ -13,6 +13,7 @@ fn options() -> LineOptions {
   }
 }
 
+/// Проверяет, что после повторного открытия DATA и APPENDIX переиспользуют сегменты своих свободных списков до расширения файлов.
 #[tokio::test]
 async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
@@ -69,6 +70,7 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   Ok(())
 }
 
+/// Проверяет запись и чтение кортежей после повторного открытия при обеих ширинах ссылок, отказ при переполнении и запрет освобождения непустого сегмента.
 #[tokio::test]
 async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Result<()> {
   for size in [65_536, 131_072] {
@@ -118,6 +120,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
   Ok(())
 }
 
+/// Проверяет, что открытие линии восстанавливает список с циклом и потерянным свободным сегментом, сохраняя выделенные сегменты.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated_segments() -> io::Result<()> {
@@ -156,6 +159,7 @@ async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated
   Ok(())
 }
 
+/// Проверяет отказ при повторном открытии занятой линии и при чтении усечённого файла метаданных.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn open__rejects_simultaneous_ownership_and_truncated_meta() -> io::Result<()> {

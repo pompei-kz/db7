@@ -6,6 +6,7 @@ fn key(path: PathBuf, offset: u64) -> SegmentKey {
   SegmentKey { line: 0, path, offset }
 }
 
+/// Проверяет, что одновременные запросы используют один слот, а загрузка другого сегмента ждёт освобождения памяти.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn get__shares_slot_and_waits_for_budget() -> io::Result<()> {
@@ -41,6 +42,7 @@ async fn get__shares_slot_and_waits_for_budget() -> io::Result<()> {
   Ok(())
 }
 
+/// Проверяет вытеснение менее востребованного слота и запись изменённых байтов на исходное смещение в файле.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn get__evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io::Result<()> {
@@ -73,6 +75,7 @@ async fn get__evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io
   Ok(())
 }
 
+/// Проверяет возврат резерва после ошибки чтения и сохранение изменённого слота после ошибки обратной записи.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn get__keeps_dirty_slots_and_releases_failed_read_reservations() -> io::Result<()> {
@@ -109,6 +112,7 @@ async fn get__keeps_dirty_slots_and_releases_failed_read_reservations() -> io::R
   Ok(())
 }
 
+/// Проверяет, что отмена загрузки освобождает резерв, а отмена вытеснения возвращает изменённый слот в кеш.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn request__releases_reservations_and_restores_candidates_when_cancelled() -> io::Result<()> {
@@ -149,6 +153,7 @@ async fn request__releases_reservations_and_restores_candidates_when_cancelled()
   Ok(())
 }
 
+/// Проверяет, что при равном числе обращений вытесняется слот, использованный раньше остальных.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn get__evicts_oldest_slot_when_access_counts_match() -> io::Result<()> {

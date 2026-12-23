@@ -4,6 +4,7 @@ fn db7(args: &[&str]) -> Output {
   Command::new(env!("CARGO_BIN_EXE_db7")).args(args).output().expect("launch db7")
 }
 
+/// Проверяет, что запуск без аргументов и команда help показывают общую справку со списком команд и алиасом s.
 #[test]
 fn shows_general_help_with_commands_and_alias() {
   let expected_entries: [&str; 6] = ["Usage: db7", "help", "server", "[alias: s]", "cli", "tui"];
@@ -25,6 +26,7 @@ fn shows_general_help_with_commands_and_alias() {
   }
 }
 
+/// Проверяет справку каждой команды и совпадение вывода для help server и help s.
 #[test]
 fn shows_help_for_each_command_and_resolves_server_alias() {
   let commands: [&str; 4] = ["help", "server", "cli", "tui"];
@@ -44,6 +46,7 @@ fn shows_help_for_each_command_and_resolves_server_alias() {
   }
 }
 
+/// Проверяет, что неизвестные команды и лишние аргументы дают код выхода 2 и сообщение в stderr.
 #[test]
 fn rejects_unknown_commands_and_extra_arguments() {
   let cases: [&[&str]; 6] = [
@@ -68,6 +71,7 @@ fn rejects_unknown_commands_and_extra_arguments() {
   }
 }
 
+/// Проверяет, что CLI печатает сообщение об отсутствии подключений и успешно завершается.
 #[test]
 fn cli_prints_placeholder_and_exits() {
   let args: [&str; 1] = ["cli"];
@@ -83,6 +87,7 @@ fn cli_prints_placeholder_and_exits() {
   assert!(output.stderr.is_empty());
 }
 
+/// Проверяет, что TUI при запуске без интерактивного терминала сообщает об ошибке и завершает работу с кодом 1.
 #[test]
 fn tui_requires_an_interactive_terminal() {
   let args: [&str; 1] = ["tui"];
