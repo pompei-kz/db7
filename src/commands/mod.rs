@@ -11,12 +11,16 @@ pub struct Arguments {
 
 /// Подкоманды, которые `db7` передаёт серверу или одному из клиентов.
 #[derive(Subcommand)]
+#[rustfmt::skip]
 pub enum Command {
+
   /// Запустить сервер.
   #[command(visible_alias = "s")]
   Server,
+
   /// Запустить клиент командной строки.
   Cli,
+
   /// Открыть терминальный клиент.
   Tui,
 }

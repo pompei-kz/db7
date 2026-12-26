@@ -8,9 +8,12 @@ use crate::{DataLine, DataLineLayout, LineOptions, Segment, SegmentCacheMirror, 
 
 /// Набор сегментных файлов физической таблицы. Каждый набор имеет собственную нумерацию сегментов.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
 pub enum PhysicalTableSegmentSet {
+
   /// Основные сегменты таблицы в файлах `<id>.N`.
   Data,
+
   /// Сегменты с вынесенными значениями в файлах `<id>.appendix.N`.
   Appendix,
 }

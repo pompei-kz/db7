@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 async-lock = "3"
 blocking = "1"
+db7-database = { path = "../db7-database" }
 db7-fs = { path = "../db7-fs" }
 event-listener = "5"
 

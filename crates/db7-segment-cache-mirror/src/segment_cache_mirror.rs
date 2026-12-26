@@ -1,22 +1,23 @@
 use std::{
   collections::HashMap,
   io,
-  path::PathBuf,
+  path::{Component, Path, PathBuf},
   sync::{Arc, Mutex, MutexGuard, Weak},
 };
 
 use async_lock::RwLock;
 use event_listener::Event;
 
+use db7_database::Database;
 use db7_fs::{FileMode, FileSystem, OsFileSystem, StorageFile};
 
-/// Ключ сегмента в кеше. Объединяет идентификатор открытия линии и адрес сегмента в файле.
+/// Ключ сегмента в кеше. Объединяет идентификатор открытия линии, путь от корня БД и смещение в файле.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SegmentKey {
   /// Идентификатор открытия линии в этом кеше.
   pub line: u64,
 
-  /// Путь к файлу сегментного набора.
+  /// Относительный путь к файлу сегментного набора от корня БД.
   pub path: PathBuf,
 
   /// Смещение начала сегмента от начала файла в байтах.
@@ -45,14 +46,18 @@ struct Slot {
 }
 
 /// Состояние записи о сегменте в индексе кеша.
+#[rustfmt::skip]
 enum EntryState {
+
   /// Память зарезервирована, загрузка сегмента ещё не завершена.
   Loading,
+
   /// Сегмент загружен и доступен для закрепления.
   Ready(
     /// Общая ссылка на слот с загруженным сегментом.
     Arc<Slot>,
   ),
+
   /// Слот выбран для вытеснения. Операция удерживает его буфер до завершения записи.
   Evicting,
 }
@@ -115,6 +120,9 @@ pub struct SegmentCacheMirror {
   /// Файловая система линий, обслуживаемых этим зеркалом.
   file_system: Arc<dyn FileSystem>,
 
+  /// Общие параметры БД, в том числе корень для разрешения относительных ключей.
+  database: Arc<Database>,
+
   /// Индекс слотов и учёт памяти под короткой блокировкой.
   index: Mutex<Index>,
 
@@ -123,22 +131,38 @@ pub struct SegmentCacheMirror {
 }
 
 impl SegmentCacheMirror {
-  /// Создаёт пустое зеркало сегментов.
+  /// Создаёт пустое зеркало для существующего каталога `database_root` в файловой системе ОС.
   ///
-  /// `segment_memory_limit_bytes` задаёт общий лимит памяти в байтах для буферов сегментов и резервов под загрузку.
-  pub fn new(segment_memory_limit_bytes: usize) -> Self {
-    Self::with_file_system(segment_memory_limit_bytes, Arc::new(OsFileSystem))
+  /// `segment_memory_limit_bytes` задаёт общий лимит памяти в байтах для буферов и резервов под загрузку.
+  pub fn new(database_root: impl AsRef<Path>, segment_memory_limit_bytes: usize) -> io::Result<Self> {
+    Self::with_file_system(database_root, segment_memory_limit_bytes, Arc::new(OsFileSystem))
   }
 
-  /// Создаёт зеркало с заданной файловой системой для всех его линий.
-  /// `segment_memory_limit_bytes` задаёт общий лимит памяти в байтах для буферов сегментов и резервов под загрузку.
-  pub fn with_file_system(segment_memory_limit_bytes: usize, file_system: Arc<dyn FileSystem>) -> Self {
+  /// Создаёт зеркало с указанной файловой системой и лимитом памяти для сегментов.
+  /// Возвращает ошибку, если каталог `database_root` не удаётся канонизировать.
+  pub fn with_file_system(
+    database_root: impl AsRef<Path>,
+    segment_memory_limit_bytes: usize,
+    file_system: Arc<dyn FileSystem>,
+  ) -> io::Result<Self> {
+    let database: Arc<Database> = Arc::new(Database::new(database_root, file_system.as_ref())?);
+    Ok(Self::with_database(database, segment_memory_limit_bytes, file_system))
+  }
+
+  /// Создаёт зеркало с общими параметрами БД, лимитом памяти в байтах и файловой системой этой БД.
+  pub fn with_database(database: Arc<Database>, segment_memory_limit_bytes: usize, file_system: Arc<dyn FileSystem>) -> Self {
     Self {
       segment_memory_limit_bytes,
       file_system,
+      database,
       index: Mutex::new(Index::default()),
       changed: Event::new(),
     }
+  }
+
+  /// Возвращает канонический путь к корневому каталогу БД.
+  pub fn database_root(&self) -> &Path {
+    self.database.root()
   }
 
   /// Возвращает предел памяти для буферов сегментов в байтах.
@@ -197,9 +221,20 @@ impl SegmentCacheMirror {
   /// - `size` задаёт количество байтов, которые должны находиться в слоте.
   /// - `owner` — файл метаданных, удерживающий монопольную блокировку линии.
   ///
-  /// Возвращает ошибку, если один сегмент превышает бюджет кеша либо чтение или
-  /// запись при вытеснении завершились неудачно.
+  /// Возвращает ошибку при некорректном относительном пути, превышении бюджета
+  /// кеша или сбое чтения либо записи при вытеснении.
   pub async fn get(self: &Arc<Self>, key: &SegmentKey, size: usize, owner: &Arc<dyn StorageFile>) -> io::Result<Pin> {
+    if key.path.as_os_str().is_empty()
+      || !key
+        .path
+        .components()
+        .all(|component: Component<'_>| matches!(component, Component::Normal(_)))
+    {
+      return Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "segment path must be relative to the database root",
+      ));
+    }
     if size > self.segment_memory_limit_bytes {
       return Err(io::Error::new(io::ErrorKind::InvalidInput, "segment exceeds cache capacity"));
     }
@@ -318,22 +353,27 @@ impl SegmentCacheMirror {
 }
 
 /// Следующий шаг обработки запроса к кешу.
+#[rustfmt::skip]
 enum Request {
+
   /// Сегмент доступен в памяти.
   Ready(
     /// Дескриптор закреплённого слота, который можно сразу вернуть.
     Pin,
   ),
+
   /// Для сегмента зарезервировано место, требуется чтение с диска.
   Load(
     /// Операция загрузки, отвечающая за запись в индекс и резерв памяти.
     Operation,
   ),
+
   /// Для продолжения запроса нужно освободить память.
   Evict(
     /// Операция вытеснения выбранного слота с записью изменений при необходимости.
     Operation,
   ),
+
   /// Нужно дождаться изменения состояния кеша и повторить поиск.
   Wait,
 }
@@ -355,7 +395,10 @@ struct Operation {
 
 impl Operation {
   fn load(mut self, size: usize, owner: Arc<dyn StorageFile>) -> io::Result<Pin> {
-    let file: Box<dyn StorageFile> = self.cache.file_system.open(&self.key.path, FileMode::Read)?;
+    let file: Box<dyn StorageFile> = self
+      .cache
+      .file_system
+      .open(&self.cache.database_root().join(&self.key.path), FileMode::Read)?;
     let mut bytes: Box<[u8]> = vec![0; size].into_boxed_slice();
     file.read_exact_at(self.key.offset, &mut bytes)?;
     let slot: Arc<Slot> = Arc::new(Slot {
@@ -375,7 +418,7 @@ impl Operation {
 
   fn evict(mut self) -> io::Result<()> {
     if let Some(slot) = &self.original {
-      slot.write_back(self.cache.file_system.as_ref())?;
+      slot.write_back(&self.cache)?;
     }
     self.original = None;
     self.remove_entry();
@@ -406,13 +449,15 @@ impl Drop for Operation {
 }
 
 impl Slot {
-  fn write_back(&self, file_system: &dyn FileSystem) -> io::Result<()> {
+  fn write_back(&self, cache: &SegmentCacheMirror) -> io::Result<()> {
     let Some(_lease): Option<Arc<dyn StorageFile>> = self.owner.upgrade() else {
       return Ok(());
     };
     let mut data: async_lock::RwLockWriteGuard<'_, SlotData> = self.data.write_blocking();
     if data.dirty {
-      let file: Box<dyn StorageFile> = file_system.open(&self.key.path, FileMode::Write)?;
+      let file: Box<dyn StorageFile> = cache
+        .file_system
+        .open(&cache.database_root().join(&self.key.path), FileMode::Write)?;
       file.write_all_at(self.key.offset, &data.bytes)?;
       file.sync_data()?;
       data.dirty = false;
@@ -447,7 +492,7 @@ impl Pin {
   /// Записывает и синхронизирует изменённый сегмент, затем освобождает закрепление.
   /// Возвращает ошибку ввода-вывода. В этом случае слот сохраняет признак изменений.
   pub async fn flush(self) -> io::Result<()> {
-    blocking::unblock(move || self.slot.as_ref().unwrap().write_back(self.cache.file_system.as_ref())).await
+    blocking::unblock(move || self.slot.as_ref().unwrap().write_back(&self.cache)).await
   }
 }
 

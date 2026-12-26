@@ -1,0 +1,7 @@
+[package]
+name = "db7-database"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+db7-fs = { path = "../db7-fs" }

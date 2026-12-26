@@ -11,7 +11,7 @@ use std::{
   },
 };
 
-use super::{FileMode, FileSystem, StorageFile};
+use super::aa_storage::{FileMode, FileSystem, StorageFile};
 
 /// Независимая файловая система с одним каталогом хранилища и файлами в памяти.
 #[derive(Default)]
@@ -48,7 +48,10 @@ struct MemoryFile {
 impl MemoryFileSystem {
   /// Возвращает путь к существующему каталогу тестового хранилища.
   pub fn directory(&self) -> &Path {
-    Path::new("storage")
+    #[cfg(windows)]
+    return Path::new(r"C:\storage");
+    #[cfg(not(windows))]
+    Path::new("/storage")
   }
 
   /// Возвращает содержимое файла целиком.

@@ -6,6 +6,7 @@ edition.workspace = true
 [workspace]
 members = [
   "crates/db7-cli",
+  "crates/db7-database",
   "crates/db7-fs",
   "crates/db7-segment-cache-mirror",
   "crates/db7-server",

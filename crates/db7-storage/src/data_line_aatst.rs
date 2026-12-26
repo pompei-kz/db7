@@ -15,11 +15,11 @@ fn options() -> LineOptions {
   }
 }
 
-/// Проверяет, что после повторного открытия DATA и APPENDIX переиспользуют сегменты своих свободных списков до расширения файлов.
+/// Проверяет относительный путь сегмента и переиспользование свободных сегментов DATA и APPENDIX после повторного открытия.
 #[tokio::test]
 async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(2048, fs.clone()));
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 2048, fs.clone())?);
 
   let expected_structure: PathBuf = fs.directory().join("75.struct");
 
@@ -28,6 +28,7 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   let mut table: PhysicalTable = PhysicalTable::create(fs.directory(), 75, options(), cache.clone()).await?;
   let structure_path: PathBuf = table.structure_path();
   let initial_head: Option<SegmentIndex> = table.line().free_head(Data)?;
+  let segment_path: PathBuf = table.line().key(table.line().set_position(Data)?, SegmentIndex(0)).path;
   let mut allocated: Vec<SegmentIndex> = Vec::new();
   for set in [Data, Appendix] {
     for _ in 0..3 {
@@ -58,6 +59,7 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   //
 
   assert_eq!(structure_path, expected_structure);
+  assert_eq!(segment_path, PathBuf::from("75.0"));
   assert_eq!(initial_head, None);
 
   assert_eq!(allocated, [0, 1, 2, 0, 1, 2].map(SegmentIndex));
@@ -83,7 +85,7 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
 async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Result<()> {
   for size in [65_536, 131_072] {
     let fs: Arc<MemoryFileSystem> = Arc::default();
-    let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(size, fs.clone()));
+    let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), size, fs.clone())?);
 
     let mut table: PhysicalTable = PhysicalTable::create(
       fs.directory(),
@@ -136,7 +138,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated_segments() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(1024, fs.clone()));
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 1024, fs.clone())?);
 
   let mut table: PhysicalTable = PhysicalTable::create(fs.directory(), 4, options(), cache.clone()).await?;
   for _ in 0..3 {
@@ -177,7 +179,7 @@ async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn open__rejects_simultaneous_ownership_and_truncated_meta() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(1024, fs.clone()));
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 1024, fs.clone())?);
 
   let table: PhysicalTable = PhysicalTable::create(fs.directory(), 1, options(), cache.clone()).await?;
 

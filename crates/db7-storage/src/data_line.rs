@@ -10,7 +10,7 @@ use db7_fs::{FileMode, FileSystem, StorageFile};
 use db7_segment_cache_mirror::{Pin, SegmentCacheMirror, SegmentKey};
 
 use crate::{
-  Segment, SegmentHeader, SegmentIndex, SegmentState,
+  DataLineLayout, DataLineMeta, LineOptions, Segment, SegmentHeader, SegmentIndex, SegmentState,
   free_list::{self, SetState},
   segment::{self, HEADER_FIELDS, NO_SEGMENT, bad_input, decode_index, encode_index, index_width, invalid},
 };
@@ -20,62 +20,9 @@ const META_PREFIX_BYTES: usize = 13;
 /// Размер одной ссылки на голову списка свободных сегментов в байтах.
 const HEAD_BYTES: usize = 8;
 
-/// Общие поля метаданных линии, занимающие первые 13 байт файла.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DataLineMeta {
-  /// Числовой код структуры хранения линии.
-  pub struct_type: u16,
-
-  /// Размер одного сегмента в байтах, одинаковый для всех наборов линии.
-  pub segment_size_bytes: u32,
-
-  /// Максимальное число сегментов в одном файле набора.
-  pub segment_count_on_file: u32,
-
-  /// Порядок байтов для пользовательских данных, формат которых использует это поле. `0` — little-endian, `1` — big-endian.
-  pub data_byte_order: u8,
-
-  /// Фиксированный размер заголовка сегмента в байтах для данного типа линии.
-  pub segment_header_size_bytes: u16,
-}
-
-/// Размеры сегмента и файла, задаваемые при создании линии данных.
-#[derive(Clone, Copy, Debug)]
-pub struct LineOptions {
-  /// Размер создаваемого сегмента в байтах. Допустимы степени двойки от 1 КиБ до 1 МиБ включительно.
-  pub segment_size_bytes: u32,
-
-  /// Положительное максимальное число сегментов в одном файле набора.
-  pub segment_count_on_file: u32,
-}
-
-impl Default for LineOptions {
-  /// Задаёт сегменты по 8 КиБ и до 131 072 сегментов на файл (1 ГиБ).
-  fn default() -> Self {
-    Self {
-      segment_size_bytes: 8192,
-      segment_count_on_file: 131_072,
-    }
-  }
-}
-
-/// Раскладка сегментных файлов и голов списков для конкретного типа линии.
-pub trait DataLineLayout: Send + Sync + 'static {
-  /// Тип идентификатора набора сегментных файлов.
-  type SegmentSet: Copy + Eq + Send + Sync + 'static;
-  /// Код структуры хранения в метаданных линии.
-  const STRUCT_TYPE: u16;
-  /// Фиксированный размер заголовка сегмента в байтах.
-  const SEGMENT_HEADER_SIZE_BYTES: u16;
-  /// Каждый набор занимает одно восьмибайтовое поле головы в указанном порядке.
-  const SEGMENT_SETS: &'static [Self::SegmentSet];
-  /// Возвращает префикс имени файла линии `id` для набора `set`, включая точку перед номером файла.
-  fn file_prefix(id: u32, set: Self::SegmentSet) -> String;
-}
-
 /// Монопольно открытая линия данных. Перед освобождением объекта вызовите [`Self::flush`], чтобы записать изменённые сегменты.
 pub struct DataLine<L: DataLineLayout> {
-  /// Канонический путь к каталогу, содержащему файлы линии.
+  /// Путь к каталогу линии относительно корня БД.
   directory: PathBuf,
 
   /// Идентификатор линии и префикс имён её файлов.
@@ -150,6 +97,7 @@ impl DataLineMeta {
 
 impl<L: DataLineLayout> DataLine<L> {
   /// Создаёт метаданные линии с идентификатором `id` в существующем каталоге и открывает линию монопольно.
+  /// Каталог линии должен находиться в корне БД или внутри него.
   /// Порядок байтов пользовательских данных берётся из настроек платформы.
   ///
   /// Возвращает ошибку, если параметры или размер кеша недопустимы, файлы линии уже существуют
@@ -165,8 +113,12 @@ impl<L: DataLineLayout> DataLine<L> {
     };
     meta.validate::<L>(cache.segment_memory_limit_bytes())?;
     let file_system: Arc<dyn FileSystem> = cache.file_system().clone();
+    let database_root: PathBuf = cache.database_root().to_path_buf();
     let (directory, lease): (PathBuf, Box<dyn StorageFile>) = blocking::unblock(move || {
       let directory: PathBuf = file_system.canonicalize_directory(&directory)?;
+      let relative_directory: &Path = directory
+        .strip_prefix(&database_root)
+        .map_err(|_: std::path::StripPrefixError| bad_input("data line directory must be inside the database root"))?;
       validate_layout::<L>(id)?;
       for &set in L::SEGMENT_SETS {
         if !free_list::file_indices(file_system.as_ref(), &directory, &L::file_prefix(id, set))?.is_empty() {
@@ -181,7 +133,7 @@ impl<L: DataLineLayout> DataLine<L> {
       }
       file.sync_all()?;
       file_system.sync_directory(&directory)?;
-      Ok::<_, io::Error>((directory, file))
+      Ok::<_, io::Error>((relative_directory.to_path_buf(), file))
     })
     .await?;
     Ok(Self::new(directory, id, meta, lease, cache))
@@ -189,12 +141,17 @@ impl<L: DataLineLayout> DataLine<L> {
 
   /// Открывает существующую линию монопольно, проверяет её метаданные и восстанавливает списки свободных сегментов.
   ///
-  /// Возвращает ошибку, если линия уже открыта, размер кеша меньше сегмента или файлы отсутствуют либо повреждены.
+  /// Возвращает ошибку, если каталог находится вне корня БД, линия уже открыта, размер кеша меньше сегмента
+  /// или файлы отсутствуют либо повреждены.
   pub async fn open(directory: impl AsRef<Path>, id: u32, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
     let directory: PathBuf = directory.as_ref().to_path_buf();
     let file_system: Arc<dyn FileSystem> = cache.file_system().clone();
+    let database_root: PathBuf = cache.database_root().to_path_buf();
     let (directory, lease, meta): (PathBuf, Box<dyn StorageFile>, DataLineMeta) = blocking::unblock(move || {
       let directory: PathBuf = file_system.canonicalize_directory(&directory)?;
+      let relative_directory: &Path = directory
+        .strip_prefix(&database_root)
+        .map_err(|_: std::path::StripPrefixError| bad_input("data line directory must be inside the database root"))?;
       validate_layout::<L>(id)?;
       let file: Box<dyn StorageFile> = file_system.open(&directory.join(format!("{id}.meta")), FileMode::ReadWrite)?;
       file.try_lock()?;
@@ -204,7 +161,7 @@ impl<L: DataLineLayout> DataLine<L> {
       }
       let mut bytes: [u8; META_PREFIX_BYTES] = [0; META_PREFIX_BYTES];
       file.read_exact_at(0, &mut bytes)?;
-      Ok::<_, io::Error>((directory, file, DataLineMeta::decode(bytes)))
+      Ok::<_, io::Error>((relative_directory.to_path_buf(), file, DataLineMeta::decode(bytes)))
     })
     .await?;
     meta.validate::<L>(cache.segment_memory_limit_bytes())?;
@@ -236,7 +193,7 @@ impl<L: DataLineLayout> DataLine<L> {
 
   /// Возвращает путь к файлу описания структуры `<id>.struct`. Метод не проверяет существование файла.
   pub fn structure_path(&self) -> PathBuf {
-    self.directory.join(format!("{}.struct", self.id))
+    self.cache.database_root().join(&self.directory).join(format!("{}.struct", self.id))
   }
 
   /// Возвращает число сегментов в указанном наборе, включая свободные.
@@ -311,6 +268,7 @@ impl<L: DataLineLayout> DataLine<L> {
       return Err(bad_input("segment index exhausted"));
     }
     let key: SegmentKey = self.key(position, index);
+    let path: PathBuf = self.cache.database_root().join(&key.path);
     let size: usize = self.segment_size();
     let mut header: Vec<u8> = vec![0; self.header_size()];
     allocated.write(&mut header, index_width(size));
@@ -318,7 +276,7 @@ impl<L: DataLineLayout> DataLine<L> {
     let file_system: Arc<dyn FileSystem> = self.cache.file_system().clone();
     self
       .disk(move |_: &dyn StorageFile| {
-        let file: Box<dyn StorageFile> = file_system.open(&key.path, FileMode::CreateIfMissing)?;
+        let file: Box<dyn StorageFile> = file_system.open(&path, FileMode::CreateIfMissing)?;
         if file.size_bytes()? != key.offset {
           return Err(invalid("unexpected segment file length before extension"));
         }
@@ -327,7 +285,7 @@ impl<L: DataLineLayout> DataLine<L> {
         file.set_len(end)?;
         file.sync_all()?;
         if key.offset == 0 {
-          file_system.sync_directory(key.path.parent().expect("segment file parent"))?;
+          file_system.sync_directory(path.parent().expect("segment file parent"))?;
         }
         Ok(())
       })
@@ -374,7 +332,7 @@ impl<L: DataLineLayout> DataLine<L> {
   pub async fn recover(&mut self) -> io::Result<()> {
     self.recovery_needed = true;
     self.cache.flush_line(self.cache_line).await?;
-    let directory: PathBuf = self.directory.clone();
+    let directory: PathBuf = self.cache.database_root().join(&self.directory);
     let id: u32 = self.id;
     let meta: DataLineMeta = self.meta;
     let file_system: Arc<dyn FileSystem> = self.cache.file_system().clone();

@@ -3,8 +3,12 @@ use db7_fs::MemoryFileSystem;
 use std::time::Duration;
 use tokio::time::timeout;
 
-fn key(path: PathBuf, offset: u64) -> SegmentKey {
-  SegmentKey { line: 0, path, offset }
+fn key(offset: u64) -> SegmentKey {
+  SegmentKey {
+    line: 0,
+    path: PathBuf::from("segments"),
+    offset,
+  }
 }
 
 /// Проверяет, что одновременные запросы используют один слот, а загрузка другого сегмента ждёт освобождения памяти.
@@ -16,9 +20,9 @@ async fn get__shares_slot_and_waits_for_budget() -> io::Result<()> {
   fs.write(&path, [1, 2, 3, 4, 5, 6, 7, 8])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
 
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(4, fs.clone()));
-  let first: SegmentKey = key(path.clone(), 0);
-  let second: SegmentKey = key(path, 4);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 4, fs.clone())?);
+  let first: SegmentKey = key(0);
+  let second: SegmentKey = key(4);
 
   //
   //
@@ -54,10 +58,10 @@ async fn get__evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io
   fs.write(&path, [0; 12])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
 
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(8, fs.clone()));
-  let first: SegmentKey = key(path.clone(), 0);
-  let second: SegmentKey = key(path.clone(), 4);
-  let third: SegmentKey = key(path.clone(), 8);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 8, fs.clone())?);
+  let first: SegmentKey = key(0);
+  let second: SegmentKey = key(4);
+  let third: SegmentKey = key(8);
 
   for _ in 0..4 {
     drop(cache.get(&first, 4, &owner).await?);
@@ -90,10 +94,10 @@ async fn get__keeps_dirty_slots_and_releases_failed_read_reservations() -> io::R
   fs.write(&path, [0; 8])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
 
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(4, fs.clone()));
-  let first: SegmentKey = key(path.clone(), 0);
-  let second: SegmentKey = key(path.clone(), 4);
-  let beyond_end: SegmentKey = key(path.clone(), 8);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 4, fs.clone())?);
+  let first: SegmentKey = key(0);
+  let second: SegmentKey = key(4);
+  let beyond_end: SegmentKey = key(8);
 
   let moved: PathBuf = fs.directory().join("moved");
 
@@ -130,9 +134,9 @@ async fn request__releases_reservations_and_restores_candidates_when_cancelled()
   fs.write(&path, [0; 8])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
 
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(4, fs.clone()));
-  let first: SegmentKey = key(path.clone(), 0);
-  let second: SegmentKey = key(path, 4);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 4, fs.clone())?);
+  let first: SegmentKey = key(0);
+  let second: SegmentKey = key(4);
 
   //
   //
@@ -183,15 +187,19 @@ async fn get__evicts_oldest_slot_when_access_counts_match() -> io::Result<()> {
   // Задаём лимит памяти в 8 байт, чтобы в зеркало помещались только два сегмента по 4 байта.
   let segment_memory_limit_bytes: usize = 8;
   // Создаём зеркало с заданным лимитом памяти.
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(segment_memory_limit_bytes, fs.clone()));
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(
+    fs.directory(),
+    segment_memory_limit_bytes,
+    fs.clone(),
+  )?);
 
   // Формируем ключ сегмента со смещением 0, который загрузим первым.
-  let older: SegmentKey = key(path.clone(), 0);
+  let older: SegmentKey = key(0);
 
   // Формируем ключ сегмента со смещением 4, который загрузим вторым.
-  let newer: SegmentKey = key(path.clone(), 4);
+  let newer: SegmentKey = key(4);
   // Формируем ключ третьего сегмента со смещением 8.
-  let incoming: SegmentKey = key(path, 8);
+  let incoming: SegmentKey = key(8);
 
   // Загружаем первый сегмент и сохраняем дескриптор закреплённого слота.
   let older_pin: Pin = cache.get(&older, 4, &owner).await?;
@@ -218,5 +226,31 @@ async fn get__evicts_oldest_slot_when_access_counts_match() -> io::Result<()> {
   assert!(cache.index().entries.contains_key(&newer));
 
   // Завершаем тест успешно, если операции ввода-вывода и проверки прошли.
+  Ok(())
+}
+
+/// Проверяет, что путь с выходом из корня БД отклоняется до резервирования памяти под сегмент.
+#[tokio::test]
+#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+async fn get__rejects_path_outside_database_root() -> io::Result<()> {
+  let fs: Arc<MemoryFileSystem> = Arc::default();
+  let path: PathBuf = fs.directory().join("segments");
+  fs.write(&path, [0; 4])?;
+  let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
+
+  let database: Arc<Database> = Arc::new(Database::new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database.clone(), 4, fs.clone()));
+  let mut outside: SegmentKey = key(0);
+  outside.path = PathBuf::from("../segments");
+
+  //
+  //
+  let error: Option<io::Error> = cache.get(&outside, 4, &owner).await.err();
+  //
+  //
+
+  assert_eq!(error.map(|error: io::Error| error.kind()), Some(io::ErrorKind::InvalidInput));
+  assert_eq!(cache.bytes_in_use(), 0);
+  assert_eq!(cache.database_root(), database.root());
   Ok(())
 }
