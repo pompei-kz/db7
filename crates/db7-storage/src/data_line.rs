@@ -149,7 +149,7 @@ impl<L: DataLineLayout> DataLine<L> {
       data_byte_order: u8::from(cfg!(target_endian = "big")),
       segment_header_size_bytes: L::SEGMENT_HEADER_SIZE_BYTES,
     };
-    meta.validate::<L>(cache.capacity_bytes())?;
+    meta.validate::<L>(cache.segment_memory_limit_bytes())?;
     let file_system: Arc<dyn FileSystem> = cache.file_system().clone();
     let (directory, lease): (PathBuf, Box<dyn StorageFile>) = blocking::unblock(move || {
       let directory: PathBuf = file_system.canonicalize_directory(&directory)?;
@@ -193,7 +193,7 @@ impl<L: DataLineLayout> DataLine<L> {
       Ok::<_, io::Error>((directory, file, DataLineMeta::decode(bytes)))
     })
     .await?;
-    meta.validate::<L>(cache.capacity_bytes())?;
+    meta.validate::<L>(cache.segment_memory_limit_bytes())?;
     let mut line: Self = Self::new(directory, id, meta, lease, cache);
     line.recover().await?;
     Ok(line)

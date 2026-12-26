@@ -126,7 +126,7 @@ impl SegmentCacheMirror {
   }
 
   /// Возвращает предел памяти для буферов сегментов в байтах.
-  pub fn capacity_bytes(&self) -> usize {
+  pub fn segment_memory_limit_bytes(&self) -> usize {
     self.segment_memory_limit_bytes
   }
 
