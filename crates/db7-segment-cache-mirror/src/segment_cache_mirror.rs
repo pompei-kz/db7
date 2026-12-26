@@ -327,9 +327,19 @@ impl SegmentCacheMirror {
   /// `line` — идентификатор, полученный от [`Self::register_line`]. При ошибке записи
   /// соответствующий слот сохраняет признак изменений для повторной попытки.
   pub async fn flush_line(self: &Arc<Self>, line: u64) -> io::Result<()> {
+    self.flush_slots(Some(line)).await
+  }
+
+  /// Дожидается текущих операций зеркала и синхронизирует изменённые сегменты всех линий.
+  /// Для согласованного контрольного сброса вызывающая сторона останавливает изменения до завершения вызова.
+  pub async fn flush_all(self: &Arc<Self>) -> io::Result<()> {
+    self.flush_slots(None).await
+  }
+
+  async fn flush_slots(self: &Arc<Self>, line: Option<u64>) -> io::Result<()> {
     loop {
       let listener: event_listener::EventListener = self.changed.listen();
-      if let Some(pins) = self.ready_line(line) {
+      if let Some(pins) = self.ready_slots(line) {
         for pin in pins {
           pin.flush().await?;
         }
@@ -339,20 +349,18 @@ impl SegmentCacheMirror {
     }
   }
 
-  fn ready_line(self: &Arc<Self>, line: u64) -> Option<Vec<Pin>> {
+  fn ready_slots(self: &Arc<Self>, line: Option<u64>) -> Option<Vec<Pin>> {
     let mut index: MutexGuard<'_, Index> = self.index();
-    if index
-      .entries
-      .iter()
-      .any(|(key, entry): (&SegmentKey, &Entry)| key.line == line && !matches!(entry.state, EntryState::Ready(_)))
-    {
+    if index.entries.iter().any(|(key, entry): (&SegmentKey, &Entry)| {
+      line.is_none_or(|line: u64| key.line == line) && !matches!(entry.state, EntryState::Ready(_))
+    }) {
       return None;
     }
     Some(
       index
         .entries
         .iter_mut()
-        .filter(|(key, _): &(&SegmentKey, &mut Entry)| key.line == line)
+        .filter(|(key, _): &(&SegmentKey, &mut Entry)| line.is_none_or(|line: u64| key.line == line))
         .map(|(_, entry): (&SegmentKey, &mut Entry)| self.pin(entry))
         .collect(),
     )

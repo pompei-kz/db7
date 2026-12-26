@@ -1,0 +1,357 @@
+//! Работа с потоком записей предварительного журнала.
+//!
+//! Читает и меняет сегменты через зеркало, подтверждает записанные данные и управляет позицией повтора.
+
+use std::{
+  io,
+  path::{Path, PathBuf},
+  sync::Arc,
+};
+
+use db7_fs::{FileMode, FileSystem, StorageFile};
+use db7_segment_cache_mirror::{Pin, SegmentCacheMirror, SegmentKey};
+
+use crate::{
+  WalMeta, WalOptions, WalRecord, WalRecordRef,
+  aa_wal::{HEADER_BYTES, WalRecordHeader, invalid},
+  wal_meta,
+};
+
+/// Монопольно открытый предварительный журнал с одним потоком записей.
+pub struct Wal {
+  /// Путь к каталогу журнала относительно корня БД.
+  directory: PathBuf,
+
+  /// Общий префикс метаданных и сегментных файлов.
+  prefix: String,
+
+  /// Зеркало сегментов журнала и данных БД.
+  cache: Arc<SegmentCacheMirror>,
+
+  /// Идентификатор открытия журнала в зеркале.
+  line: u64,
+
+  /// Открытый файл метаданных, удерживающий блокировку журнала.
+  lease: Arc<dyn StorageFile>,
+
+  /// Последняя подтверждённая копия метаданных.
+  meta: WalMeta,
+
+  /// Позиция добавления, включая записи, ещё не подтверждённые на диске.
+  end: WalRecordRef,
+
+  /// Признак прерванного изменения, после которого журнал требуется переоткрыть.
+  interrupted: bool,
+}
+
+impl Wal {
+  /// Префикс файлов журнала по умолчанию.
+  pub const DEFAULT_PREFIX: &'static str = "WL";
+
+  /// Создаёт журнал с префиксом по умолчанию.
+  pub async fn create_default(directory: impl AsRef<Path>, options: WalOptions, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
+    Self::create(directory, Self::DEFAULT_PREFIX, options, cache).await
+  }
+
+  /// Открывает журнал с префиксом по умолчанию.
+  pub async fn open_default(directory: impl AsRef<Path>, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
+    Self::open(directory, Self::DEFAULT_PREFIX, cache).await
+  }
+
+  /// Создаёт пустой журнал в существующем каталоге БД и удерживает его монопольную блокировку.
+  /// Возвращает ошибку при конфликте имён, недопустимых параметрах или сбое ввода-вывода.
+  pub async fn create(
+    directory: impl AsRef<Path>,
+    prefix: impl Into<String>,
+    options: WalOptions,
+    cache: Arc<SegmentCacheMirror>,
+  ) -> io::Result<Self> {
+    options.validate(cache.segment_memory_limit_bytes())?;
+    let meta: WalMeta = WalMeta {
+      options,
+      redo: WalRecordRef::default(),
+      durable_end: WalRecordRef::default(),
+      generation: 0,
+    };
+    Self::acquire(directory.as_ref(), prefix.into(), Some(meta), cache).await
+  }
+
+  /// Открывает существующий журнал и восстанавливает подтверждённую позицию добавления.
+  /// Для чтения после сбоя используются только записи до подтверждённой границы.
+  pub async fn open(directory: impl AsRef<Path>, prefix: impl Into<String>, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
+    Self::acquire(directory.as_ref(), prefix.into(), None, cache).await
+  }
+
+  async fn acquire(directory: &Path, prefix: String, create: Option<WalMeta>, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
+    if prefix.is_empty()
+      || !prefix
+        .bytes()
+        .all(|byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+      return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid WAL file prefix"));
+    }
+    let directory: PathBuf = directory.to_path_buf();
+    let root: PathBuf = cache.database_root().to_path_buf();
+    let fs: Arc<dyn FileSystem> = cache.file_system().clone();
+    let prefix_for_io: String = prefix.clone();
+    let (directory, lease, meta): (PathBuf, Box<dyn StorageFile>, WalMeta) = blocking::unblock(move || {
+      let directory: PathBuf = fs.canonicalize_directory(&directory)?;
+      let relative: &Path = directory
+        .strip_prefix(&root)
+        .map_err(|_: std::path::StripPrefixError| io::Error::new(io::ErrorKind::InvalidInput, "WAL directory is outside the database"))?;
+      let path: PathBuf = directory.join(format!("{prefix_for_io}.meta"));
+      if create.is_some() {
+        let stem: String = format!("{prefix_for_io}.");
+        for name in fs.read_dir_names(&directory)? {
+          if name
+            .to_str()
+            .and_then(|name: &str| name.strip_prefix(&stem))
+            .is_some_and(|suffix: &str| !suffix.is_empty() && suffix.bytes().all(|byte: u8| byte.is_ascii_digit()))
+          {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "WAL segment files already exist"));
+          }
+        }
+      }
+      let mode: FileMode = if create.is_some() {
+        FileMode::CreateNew
+      } else {
+        FileMode::ReadWrite
+      };
+      let lease: Box<dyn StorageFile> = fs.open(&path, mode)?;
+      lease.try_lock()?;
+      let meta: WalMeta = if let Some(meta) = create {
+        wal_meta::store(lease.as_ref(), meta)?;
+        fs.sync_directory(&directory)?;
+        meta
+      } else {
+        wal_meta::load(lease.as_ref())?
+      };
+      Ok::<_, io::Error>((relative.to_path_buf(), lease, meta))
+    })
+    .await?;
+    meta.options.validate(cache.segment_memory_limit_bytes())?;
+    let line: u64 = cache.register_line();
+    Ok(Self {
+      directory,
+      prefix,
+      cache,
+      line,
+      lease: Arc::from(lease),
+      end: meta.durable_end,
+      meta,
+      interrupted: false,
+    })
+  }
+
+  /// Возвращает текущие подтверждённые метаданные журнала.
+  pub fn metadata(&self) -> WalMeta {
+    self.meta
+  }
+
+  /// Добавляет запись и возвращает ссылку на её начало. Для подтверждения записи вызовите [`Self::sync`].
+  pub async fn append(&mut self, record: &WalRecord) -> io::Result<WalRecordRef> {
+    self.ensure_ready()?;
+    let WalRecord::DemoBytes(payload): &WalRecord = record;
+    let size: u32 = self.meta.options.segment_size_bytes;
+    let length_bytes: u32 = u32::try_from(payload.len())
+      .ok()
+      .and_then(|length: u32| length.checked_add(HEADER_BYTES as u32))
+      .filter(|&length: &u32| length <= size)
+      .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "WAL record exceeds segment size"))?;
+    let start: WalRecordRef = self.end;
+    let end: WalRecordRef = start.advance(length_bytes as usize, size)?;
+    let header: WalRecordHeader = WalRecordHeader {
+      length_bytes,
+      record_type: 1,
+    };
+    let mut bytes: Vec<u8> = Vec::with_capacity(length_bytes as usize);
+    bytes.extend_from_slice(&header.encode(self.meta.options.byte_order));
+    bytes.extend_from_slice(payload);
+
+    self.interrupted = true;
+    let mut position: WalRecordRef = start;
+    let mut remaining: &[u8] = &bytes;
+    while !remaining.is_empty() {
+      let offset: usize = position.offset_in_segment as usize;
+      let count: usize = remaining.len().min(size as usize - offset);
+      let key: SegmentKey = self.key(position)?;
+      self.ensure_segment(&key, position.segment_index).await?;
+      let pin: Pin = self.cache.get(&key, size as usize, &self.lease).await?;
+      pin
+        .modify(|segment: &mut [u8]| segment[offset..offset + count].copy_from_slice(&remaining[..count]))
+        .await;
+      drop(pin);
+
+      remaining = &remaining[count..];
+      position = position.advance(count, size)?;
+    }
+    self.end = end;
+    self.interrupted = false;
+    Ok(start)
+  }
+
+  /// Синхронизирует записи и возвращает исключающую границу подтверждённого журнала.
+  /// Изменение данных БД можно публиковать после подтверждения соответствующей записи.
+  pub async fn sync(&mut self) -> io::Result<WalRecordRef> {
+    self.ensure_ready()?;
+    if self.meta.durable_end < self.end {
+      self.interrupted = true;
+      self.cache.flush_line(self.line).await?;
+      let directory: PathBuf = self.cache.database_root().join(&self.directory);
+      let fs: Arc<dyn FileSystem> = self.cache.file_system().clone();
+      let lease: Arc<dyn StorageFile> = self.lease.clone();
+      blocking::unblock(move || {
+        let _lease: Arc<dyn StorageFile> = lease;
+        fs.sync_directory(&directory)
+      })
+      .await?;
+      self.publish(self.meta.redo, self.end).await?;
+      self.interrupted = false;
+    }
+    Ok(self.meta.durable_end)
+  }
+
+  /// Считывает подтверждённую запись по WALRR и возвращает запись и позицию следующей.
+  /// Возвращает `None` на подтверждённой границе журнала.
+  pub async fn read_next(&self, position: WalRecordRef) -> io::Result<Option<(WalRecord, WalRecordRef)>> {
+    let size: u32 = self.meta.options.segment_size_bytes;
+    if position.offset_in_segment >= size || position > self.meta.durable_end {
+      return Err(invalid("WAL record reference is outside the confirmed range"));
+    }
+    if position == self.meta.durable_end {
+      return Ok(None);
+    }
+    let mut bytes: [u8; HEADER_BYTES] = [0; HEADER_BYTES];
+    let payload_start: WalRecordRef = self.read_bytes(position, &mut bytes).await?;
+    let header: WalRecordHeader = WalRecordHeader::decode(bytes, self.meta.options.byte_order, size)?;
+    let payload_size: usize = header.length_bytes as usize - HEADER_BYTES;
+    if payload_start.advance(payload_size, size)? > self.meta.durable_end {
+      return Err(invalid("incomplete WAL record in confirmed range"));
+    }
+    let mut payload: Vec<u8> = vec![0; payload_size];
+    let next: WalRecordRef = self.read_bytes(payload_start, &mut payload).await?;
+    Ok(Some((WalRecord::DemoBytes(payload), next)))
+  }
+
+  /// Передаёт подтверждённые записи обработчику от Redo WALRR до конца журнала.
+  /// При ошибке обработчика повтор останавливается без изменения Redo WALRR.
+  pub async fn replay(&self, mut apply: impl FnMut(WalRecordRef, WalRecord) -> io::Result<()>) -> io::Result<()> {
+    let mut position: WalRecordRef = self.meta.redo;
+    while let Some((record, next)) = self.read_next(position).await? {
+      apply(position, record)?;
+      position = next;
+    }
+    Ok(())
+  }
+
+  /// Подтверждает журнал, синхронизирует всё зеркало и вызывает `flush_metadata` для оставшихся метаданных БД.
+  /// Вызывающая сторона удерживает барьер изменений БД до завершения вызова.
+  /// Опорная ссылка продвигается только после успеха обоих сбросов.
+  pub async fn checkpoint(&mut self, flush_metadata: impl AsyncFnOnce() -> io::Result<()>) -> io::Result<WalRecordRef> {
+    let end: WalRecordRef = self.sync().await?;
+    self.cache.flush_all().await?;
+    flush_metadata().await?;
+    if self.meta.redo < end {
+      self.interrupted = true;
+      self.publish(end, end).await?;
+      self.interrupted = false;
+    }
+    Ok(end)
+  }
+
+  fn ensure_ready(&self) -> io::Result<()> {
+    if self.interrupted {
+      return Err(io::Error::other("WAL must be reopened after an interrupted update"));
+    }
+    Ok(())
+  }
+
+  fn key(&self, position: WalRecordRef) -> io::Result<SegmentKey> {
+    let per_file: u64 = self.meta.options.segment_count_on_file.into();
+    let size: u64 = self.meta.options.segment_size_bytes.into();
+    let file: u64 = position.segment_index / per_file;
+    let offset: u64 = (position.segment_index % per_file) * size;
+    offset.checked_add(size).ok_or_else(|| invalid("WAL file offset overflow"))?;
+    Ok(SegmentKey {
+      line: self.line,
+      path: self.directory.join(format!("{}.{file}", self.prefix)),
+      offset,
+    })
+  }
+
+  async fn ensure_segment(&self, key: &SegmentKey, segment_index: u64) -> io::Result<()> {
+    let path: PathBuf = self.cache.database_root().join(&key.path);
+    let fs: Arc<dyn FileSystem> = self.cache.file_system().clone();
+    let lease: Arc<dyn StorageFile> = self.lease.clone();
+    let offset: u64 = key.offset;
+    let end: u64 = offset + u64::from(self.meta.options.segment_size_bytes);
+    let confirmed_bytes: u64 = if segment_index == self.meta.durable_end.segment_index {
+      self.meta.durable_end.offset_in_segment.into()
+    } else {
+      0
+    };
+    blocking::unblock(move || {
+      let _lease: Arc<dyn StorageFile> = lease;
+      let file: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateIfMissing)?;
+      let len: u64 = file.size_bytes()?;
+      if len < offset + confirmed_bytes {
+        return Err(invalid("missing WAL segment before append position"));
+      }
+      if len < end {
+        file.set_len(end)?;
+        file.sync_all()?;
+      }
+      Ok(())
+    })
+    .await
+  }
+
+  async fn read_bytes(&self, mut position: WalRecordRef, mut bytes: &mut [u8]) -> io::Result<WalRecordRef> {
+    let size: u32 = self.meta.options.segment_size_bytes;
+    let end: WalRecordRef = position.advance(bytes.len(), size)?;
+    if end > self.meta.durable_end {
+      return Err(invalid("incomplete WAL record in confirmed range"));
+    }
+    while !bytes.is_empty() {
+      let offset: usize = position.offset_in_segment as usize;
+      let count: usize = bytes.len().min(size as usize - offset);
+      let pin: Pin = self.cache.get(&self.key(position)?, size as usize, &self.lease).await?;
+      pin
+        .read(|segment: &[u8]| bytes[..count].copy_from_slice(&segment[offset..offset + count]))
+        .await;
+      drop(pin);
+
+      bytes = &mut bytes[count..];
+      position = position.advance(count, size)?;
+    }
+    Ok(end)
+  }
+
+  async fn publish(&mut self, redo: WalRecordRef, durable_end: WalRecordRef) -> io::Result<()> {
+    let generation: u64 = self
+      .meta
+      .generation
+      .checked_add(1)
+      .ok_or_else(|| invalid("WAL metadata generation exhausted"))?;
+    let meta: WalMeta = WalMeta {
+      redo,
+      durable_end,
+      generation,
+      ..self.meta
+    };
+    let lease: Arc<dyn StorageFile> = self.lease.clone();
+    blocking::unblock(move || wal_meta::store(lease.as_ref(), meta)).await?;
+    self.meta = meta;
+    Ok(())
+  }
+}
+
+impl Drop for Wal {
+  fn drop(&mut self) {
+    self.cache.discard_line(self.line);
+  }
+}
+
+#[cfg(test)]
+#[path = "wal_aatst.rs"]
+mod tests;

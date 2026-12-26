@@ -1,0 +1,14 @@
+[package]
+name = "db7-wal"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+db7-common = { path = "../db7-common" }
+blocking = "1"
+db7-fs = { path = "../db7-fs" }
+db7-segment-cache-mirror = { path = "../db7-segment-cache-mirror" }
+
+[dev-dependencies]
+db7-fs = { path = "../db7-fs", features = ["test-support"] }
+tokio = { version = "1", features = ["macros", "rt"] }

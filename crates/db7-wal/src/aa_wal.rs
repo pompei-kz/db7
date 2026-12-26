@@ -1,0 +1,124 @@
+//! Общие типы предварительного журнала.
+//!
+//! Определяет ссылки на записи, параметры двоичного формата и демонстрационный тип записи.
+
+use std::io;
+
+use db7_common::ByteOrder;
+
+pub(crate) const HEADER_BYTES: usize = 6;
+
+/// Параметры создаваемого журнала. После создания журнала они фиксированы.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WalOptions {
+  /// Порядок байтов числовых полей.
+  pub byte_order: ByteOrder,
+
+  /// Размер сегмента в байтах.
+  pub segment_size_bytes: u32,
+
+  /// Число сегментов в одном файле.
+  pub segment_count_on_file: u32,
+}
+
+impl Default for WalOptions {
+  fn default() -> Self {
+    Self {
+      byte_order: ByteOrder::NATIVE,
+      segment_size_bytes: 8192,
+      segment_count_on_file: 131_072,
+    }
+  }
+}
+
+impl WalOptions {
+  pub(crate) fn validate(self, memory_limit: usize) -> io::Result<()> {
+    if self.segment_size_bytes < HEADER_BYTES as u32 || self.segment_size_bytes as usize > memory_limit || self.segment_count_on_file == 0 {
+      return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid WAL segment geometry"));
+    }
+    Ok(())
+  }
+}
+
+/// Ссылка WALRR на начало записи либо на позицию следующей записи в конце журнала.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WalRecordRef {
+  /// Индекс сегмента в журнале.
+  pub segment_index: u64,
+
+  /// Смещение от начала сегмента в байтах.
+  pub offset_in_segment: u32,
+}
+
+impl WalRecordRef {
+  pub(crate) fn advance(self, count: usize, size: u32) -> io::Result<Self> {
+    let offset: u64 = u64::from(self.offset_in_segment) + count as u64;
+    let size: u64 = u64::from(size);
+    Ok(Self {
+      segment_index: self
+        .segment_index
+        .checked_add(offset / size)
+        .ok_or_else(|| invalid("WAL segment index overflow"))?,
+      offset_in_segment: (offset % size) as u32,
+    })
+  }
+}
+
+/// Подтверждённые метаданные предварительного журнала.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WalMeta {
+  /// Фиксированные параметры журнала.
+  pub options: WalOptions,
+
+  /// Позиция, с которой требуется начать повтор.
+  pub redo: WalRecordRef,
+
+  /// Граница подтверждённых записей. Эта позиция исключается при чтении.
+  pub durable_end: WalRecordRef,
+
+  /// Номер поколения сохранённой копии метаданных.
+  pub generation: u64,
+}
+
+/// Запись предварительного журнала.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
+pub enum WalRecord {
+
+  /// Демонстрационная запись с произвольной полезной нагрузкой.
+  DemoBytes(Vec<u8>),
+}
+
+/// Заголовок записи предварительного журнала.
+pub(crate) struct WalRecordHeader {
+  /// Размер заголовка и тела в байтах.
+  pub(crate) length_bytes: u32,
+
+  /// Код типа записи.
+  pub(crate) record_type: u16,
+}
+
+impl WalRecordHeader {
+  pub(crate) fn encode(&self, order: ByteOrder) -> [u8; HEADER_BYTES] {
+    let mut bytes: [u8; HEADER_BYTES] = [0; HEADER_BYTES];
+    order.put(&mut bytes[..4], self.length_bytes.into());
+    order.put(&mut bytes[4..], self.record_type.into());
+    bytes
+  }
+
+  pub(crate) fn decode(bytes: [u8; HEADER_BYTES], order: ByteOrder, size: u32) -> io::Result<Self> {
+    let length_bytes: u32 = order.read(&bytes[..4]) as u32;
+    let record_type: u16 = order.read(&bytes[4..]) as u16;
+    if !(HEADER_BYTES as u32..=size).contains(&length_bytes) {
+      return Err(invalid("invalid WAL record length"));
+    }
+    if record_type != 1 {
+      return Err(invalid("unknown WAL record type"));
+    }
+    Ok(Self { length_bytes, record_type })
+  }
+}
+
+pub(crate) fn invalid(message: &'static str) -> io::Error {
+  io::Error::new(io::ErrorKind::InvalidData, message)
+}

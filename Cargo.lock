@@ -365,6 +365,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "db7-wal"
+version = "0.1.0"
+dependencies = [
+ "blocking",
+ "db7-common",
+ "db7-fs",
+ "db7-segment-cache-mirror",
+ "tokio",
+]
+
+[[package]]
 name = "dispatch2"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

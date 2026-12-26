@@ -13,6 +13,7 @@ members = [
   "crates/db7-server",
   "crates/db7-storage",
   "crates/db7-tui",
+  "crates/db7-wal",
 ]
 resolver = "3"
 
