@@ -16,6 +16,7 @@ use crate::{
 pub(crate) struct SetState {
   /// Голова списка свободных сегментов этого набора. Для пустого списка — `None`.
   pub(crate) head: Option<SegmentIndex>,
+
   /// Число сегментов в файлах набора, включая свободные.
   pub(crate) count: u64,
 }

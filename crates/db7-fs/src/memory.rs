@@ -25,6 +25,7 @@ pub struct MemoryFileSystem {
 struct FileContents {
   /// Данные файла.
   bytes: Mutex<Vec<u8>>,
+
   /// Признак монопольной блокировки файла одним из дескрипторов.
   locked: AtomicBool,
 }
@@ -33,10 +34,13 @@ struct FileContents {
 struct MemoryFile {
   /// Общие данные и блокировка файла.
   contents: Arc<FileContents>,
+
   /// Разрешено ли чтение.
   readable: bool,
+
   /// Разрешена ли запись.
   writable: bool,
+
   /// Удерживает ли этот дескриптор монопольную блокировку.
   owns_lock: AtomicBool,
 }
