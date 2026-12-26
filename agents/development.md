@@ -10,6 +10,8 @@
 
 Use the indentation configured in `rustfmt.toml`, `snake_case` for modules and functions, and `UpperCamelCase` for types.
 
+In a struct with named fields, leave one blank line between adjacent field declarations. Keep documentation comments and attributes attached to their field.
+
 Give every local `let` binding an explicit type. For destructuring, annotate the type of the whole pattern. Bindings in `for`, `match`, `if let`, and `while let` take their types from the expression because Rust does not allow type annotations on those patterns.
 
 Give every closure parameter an explicit type, including ignored parameters. For a destructured parameter, annotate the type of the whole pattern, as in `|(index, item): (usize, &Item)|`.
