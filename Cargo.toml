@@ -12,6 +12,7 @@ members = [
   "crates/db7-segment-cache-mirror",
   "crates/db7-server",
   "crates/db7-storage",
+  "crates/db7-tr",
   "crates/db7-tui",
   "crates/db7-wal",
 ]

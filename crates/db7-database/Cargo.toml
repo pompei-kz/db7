@@ -5,3 +5,6 @@ edition.workspace = true
 
 [dependencies]
 db7-fs = { path = "../db7-fs" }
+
+[dev-dependencies]
+db7-fs = { path = "../db7-fs", features = ["test-support"] }

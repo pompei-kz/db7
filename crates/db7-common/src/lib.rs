@@ -3,5 +3,7 @@
 //! Типы этого пакета задают единые представления для независимых компонентов, включая порядок байтов.
 
 mod aa_byte_order;
+mod checksum;
 
 pub use aa_byte_order::ByteOrder;
+pub use checksum::crc32;

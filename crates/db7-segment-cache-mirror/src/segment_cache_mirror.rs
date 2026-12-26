@@ -146,13 +146,18 @@ impl SegmentCacheMirror {
   }
 
   /// Создаёт зеркало с указанной файловой системой и лимитом памяти для сегментов.
-  /// Возвращает ошибку, если каталог `database_root` не удаётся канонизировать.
+  /// Читает сохранённые параметры БД при наличии db.meta. Возвращает ошибку при неверных метаданных или недоступном каталоге.
   pub fn with_file_system(
     database_root: impl AsRef<Path>,
     segment_memory_limit_bytes: usize,
     file_system: Arc<dyn FileSystem>,
   ) -> io::Result<Self> {
-    let database: Arc<Database> = Arc::new(Database::new(database_root, file_system.as_ref())?);
+    let database_root: &Path = database_root.as_ref();
+    let database: Arc<Database> = Arc::new(match Database::open(database_root, file_system.as_ref()) {
+      Ok(database) => database,
+      Err(error) if error.kind() == io::ErrorKind::NotFound => Database::new(database_root, file_system.as_ref())?,
+      Err(error) => return Err(error),
+    });
     Ok(Self::with_database(database, segment_memory_limit_bytes, file_system))
   }
 
@@ -165,6 +170,11 @@ impl SegmentCacheMirror {
       index: Mutex::new(Index::default()),
       changed: Event::new(),
     }
+  }
+
+  /// Возвращает общие параметры БД, с которыми создано зеркало.
+  pub fn database(&self) -> &Database {
+    &self.database
   }
 
   /// Возвращает канонический путь к корневому каталогу БД.

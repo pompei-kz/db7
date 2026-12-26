@@ -4,7 +4,7 @@
 
 use std::io;
 
-use db7_common::ByteOrder;
+use db7_common::{ByteOrder, crc32};
 use db7_fs::StorageFile;
 
 use crate::{WalMeta, WalOptions, WalRecordRef, aa_wal::invalid};
@@ -86,17 +86,6 @@ fn read_ref(bytes: &[u8], order: ByteOrder) -> WalRecordRef {
     segment_index: order.read(&bytes[..8]),
     offset_in_segment: order.read(&bytes[8..]) as u32,
   }
-}
-
-fn crc32(bytes: &[u8]) -> u32 {
-  let mut crc: u32 = u32::MAX;
-  for &byte in bytes {
-    crc ^= u32::from(byte);
-    for _ in 0..8 {
-      crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
-    }
-  }
-  !crc
 }
 
 #[cfg(test)]

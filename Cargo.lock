@@ -357,6 +357,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "db7-tr"
+version = "0.1.0"
+dependencies = [
+ "blocking",
+ "db7-common",
+ "db7-database",
+ "db7-fs",
+ "db7-segment-cache-mirror",
+ "tokio",
+]
+
+[[package]]
 name = "db7-tui"
 version = "0.1.0"
 dependencies = [
@@ -370,6 +382,7 @@ version = "0.1.0"
 dependencies = [
  "blocking",
  "db7-common",
+ "db7-database",
  "db7-fs",
  "db7-segment-cache-mirror",
  "tokio",

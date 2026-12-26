@@ -8,6 +8,7 @@ use std::{
   sync::Arc,
 };
 
+use db7_database::validate_file_prefix;
 use db7_fs::{FileMode, FileSystem, StorageFile};
 use db7_segment_cache_mirror::{Pin, SegmentCacheMirror, SegmentKey};
 
@@ -58,6 +59,20 @@ impl Wal {
     Self::open(directory, Self::DEFAULT_PREFIX, cache).await
   }
 
+  /// Создаёт WAL в каталоге БД с префиксом из её параметров.
+  pub async fn create_for_database(options: WalOptions, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
+    let directory: PathBuf = cache.database_root().to_path_buf();
+    let prefix: String = cache.database().file_prefixes().wal_prefix.clone();
+    Self::create(directory, prefix, options, cache).await
+  }
+
+  /// Открывает WAL в каталоге БД с сохранённым префиксом.
+  pub async fn open_for_database(cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
+    let directory: PathBuf = cache.database_root().to_path_buf();
+    let prefix: String = cache.database().file_prefixes().wal_prefix.clone();
+    Self::open(directory, prefix, cache).await
+  }
+
   /// Создаёт пустой журнал в существующем каталоге БД и удерживает его монопольную блокировку.
   /// Возвращает ошибку при конфликте имён, недопустимых параметрах или сбое ввода-вывода.
   pub async fn create(
@@ -83,13 +98,7 @@ impl Wal {
   }
 
   async fn acquire(directory: &Path, prefix: String, create: Option<WalMeta>, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
-    if prefix.is_empty()
-      || !prefix
-        .bytes()
-        .all(|byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-    {
-      return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid WAL file prefix"));
-    }
+    validate_file_prefix(&prefix)?;
     let directory: PathBuf = directory.to_path_buf();
     let root: PathBuf = cache.database_root().to_path_buf();
     let fs: Arc<dyn FileSystem> = cache.file_system().clone();

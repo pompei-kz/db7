@@ -300,3 +300,36 @@ async fn checkpoint__flushes_non_wal_slots_before_advancing_redo() -> io::Result
   assert_eq!(wal.metadata().redo, confirmed);
   Ok(())
 }
+
+/// Проверяет создание и переоткрытие WAL с префиксом UTF-8 из метаданных БД.
+#[tokio::test]
+async fn uses_database_prefix_for_wal_files() -> io::Result<()> {
+  let fs: Arc<MemoryFileSystem> = Arc::default();
+  let prefixes: db7_database::DatabaseFilePrefixes = db7_database::DatabaseFilePrefixes {
+    transaction_prefix: "tr".into(),
+    wal_prefix: "журнал".into(),
+  };
+  db7_database::Database::create(fs.directory(), prefixes, fs.as_ref())?;
+
+  //
+  //
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 16, fs.clone())?);
+  let mut wal: Wal = Wal::create_for_database(options(ByteOrder::LittleEndian), cache).await?;
+  let start: WalRecordRef = wal.append(&WalRecord::DemoBytes(vec![1])).await?;
+  wal.sync().await?;
+  drop(wal);
+
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 16, fs.clone())?);
+  let reopened: Wal = Wal::open_for_database(cache).await?;
+  let record: Option<(WalRecord, WalRecordRef)> = reopened.read_next(start).await?;
+  //
+  //
+
+  assert_eq!(
+    record.map(|(record, _): (WalRecord, WalRecordRef)| record),
+    Some(WalRecord::DemoBytes(vec![1]))
+  );
+  assert!(fs.read(fs.directory().join("журнал.meta")).is_ok());
+  assert!(fs.read(fs.directory().join("журнал.0")).is_ok());
+  Ok(())
+}
