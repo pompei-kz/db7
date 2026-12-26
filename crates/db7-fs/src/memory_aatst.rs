@@ -1,3 +1,7 @@
+//! Проверки файловой системы в памяти.
+//!
+//! Проверяют режимы открытия, права доступа, изменение длины, блокировки и сохранение открытых дескрипторов при переименовании.
+
 use std::{ffi::OsString, io, path::PathBuf};
 
 use super::{FileMode, FileSystem, MemoryFileSystem, StorageFile};
