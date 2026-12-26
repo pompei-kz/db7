@@ -200,3 +200,40 @@ async fn open__rejects_simultaneous_ownership_and_truncated_meta() -> io::Result
   assert!(truncated.is_err());
   Ok(())
 }
+
+/// Проверяет соответствие кодов порядка байтов формату метаданных и отказ при неизвестном коде.
+#[test]
+fn metadata_preserves_byte_order_codes() -> io::Result<()> {
+  let meta: super::DataLineMeta = super::DataLineMeta {
+    struct_type: 1,
+    segment_size_bytes: 1024,
+    segment_count_on_file: 2,
+    data_byte_order: db7_common::ByteOrder::LittleEndian,
+    segment_header_size_bytes: 12,
+  };
+
+  //
+  //
+  let little: [u8; super::META_PREFIX_BYTES] = meta.encode();
+  let big: [u8; super::META_PREFIX_BYTES] = super::DataLineMeta {
+    data_byte_order: db7_common::ByteOrder::BigEndian,
+    ..meta
+  }
+  .encode();
+  let mut unknown: [u8; super::META_PREFIX_BYTES] = little;
+  unknown[10] = 2;
+  let error: io::Error = super::DataLineMeta::decode(unknown).unwrap_err();
+  //
+  //
+
+  assert_eq!(little[10], 0);
+  assert_eq!(big[10], 1);
+  assert_eq!(
+    super::DataLineMeta::decode(little)?.data_byte_order,
+    db7_common::ByteOrder::LittleEndian
+  );
+  assert_eq!(super::DataLineMeta::decode(big)?.data_byte_order, db7_common::ByteOrder::BigEndian);
+
+  assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+  Ok(())
+}

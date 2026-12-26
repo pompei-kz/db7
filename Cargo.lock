@@ -308,6 +308,10 @@ name = "db7-cli"
 version = "0.1.0"
 
 [[package]]
+name = "db7-common"
+version = "0.1.0"
+
+[[package]]
 name = "db7-database"
 version = "0.1.0"
 dependencies = [
@@ -346,6 +350,7 @@ version = "0.1.0"
 dependencies = [
  "async-lock",
  "blocking",
+ "db7-common",
  "db7-fs",
  "db7-segment-cache-mirror",
  "tokio",

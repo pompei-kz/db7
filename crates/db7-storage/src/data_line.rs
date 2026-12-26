@@ -10,6 +10,7 @@ use std::{
 };
 
 use async_lock::Mutex;
+use db7_common::ByteOrder;
 use db7_fs::{FileMode, FileSystem, StorageFile};
 use db7_segment_cache_mirror::{Pin, SegmentCacheMirror, SegmentKey};
 
@@ -63,19 +64,19 @@ impl DataLineMeta {
     bytes[..2].copy_from_slice(&self.struct_type.to_le_bytes());
     bytes[2..6].copy_from_slice(&self.segment_size_bytes.to_le_bytes());
     bytes[6..10].copy_from_slice(&self.segment_count_on_file.to_le_bytes());
-    bytes[10] = self.data_byte_order;
+    bytes[10] = self.data_byte_order as u8;
     bytes[11..13].copy_from_slice(&self.segment_header_size_bytes.to_le_bytes());
     bytes
   }
 
-  fn decode(bytes: [u8; META_PREFIX_BYTES]) -> Self {
-    Self {
+  fn decode(bytes: [u8; META_PREFIX_BYTES]) -> io::Result<Self> {
+    Ok(Self {
       struct_type: u16::from_le_bytes(bytes[..2].try_into().unwrap()),
       segment_size_bytes: u32::from_le_bytes(bytes[2..6].try_into().unwrap()),
       segment_count_on_file: u32::from_le_bytes(bytes[6..10].try_into().unwrap()),
-      data_byte_order: bytes[10],
+      data_byte_order: ByteOrder::from_code(bytes[10]).ok_or_else(|| invalid("invalid data line byte order"))?,
       segment_header_size_bytes: u16::from_le_bytes(bytes[11..].try_into().unwrap()),
-    }
+    })
   }
 
   fn validate<L: DataLineLayout>(self, capacity: usize) -> io::Result<()> {
@@ -86,7 +87,6 @@ impl DataLineMeta {
       || !(1024..=1_048_576).contains(&size)
       || !size.is_power_of_two()
       || self.segment_count_on_file == 0
-      || self.data_byte_order > 1
       || header < HEADER_FIELDS + index_width(size)
       || header >= size
     {
@@ -112,7 +112,7 @@ impl<L: DataLineLayout> DataLine<L> {
       struct_type: L::STRUCT_TYPE,
       segment_size_bytes: options.segment_size_bytes,
       segment_count_on_file: options.segment_count_on_file,
-      data_byte_order: u8::from(cfg!(target_endian = "big")),
+      data_byte_order: ByteOrder::NATIVE,
       segment_header_size_bytes: L::SEGMENT_HEADER_SIZE_BYTES,
     };
     meta.validate::<L>(cache.segment_memory_limit_bytes())?;
@@ -165,7 +165,7 @@ impl<L: DataLineLayout> DataLine<L> {
       }
       let mut bytes: [u8; META_PREFIX_BYTES] = [0; META_PREFIX_BYTES];
       file.read_exact_at(0, &mut bytes)?;
-      Ok::<_, io::Error>((relative_directory.to_path_buf(), file, DataLineMeta::decode(bytes)))
+      Ok::<_, io::Error>((relative_directory.to_path_buf(), file, DataLineMeta::decode(bytes)?))
     })
     .await?;
     meta.validate::<L>(cache.segment_memory_limit_bytes())?;

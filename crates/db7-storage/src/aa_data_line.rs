@@ -2,6 +2,8 @@
 //!
 //! Определяет метаданные, параметры создания и контракт именования сегментных файлов для разных типов линий.
 
+use db7_common::ByteOrder;
+
 /// Общие поля метаданных линии, занимающие первые 13 байт файла.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DataLineMeta {
@@ -15,7 +17,7 @@ pub struct DataLineMeta {
   pub segment_count_on_file: u32,
 
   /// Порядок байтов для пользовательских данных, формат которых использует это поле. `0` — little-endian, `1` — big-endian.
-  pub data_byte_order: u8,
+  pub data_byte_order: ByteOrder,
 
   /// Фиксированный размер заголовка сегмента в байтах для данного типа линии.
   pub segment_header_size_bytes: u16,
