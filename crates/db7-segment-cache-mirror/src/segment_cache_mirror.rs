@@ -12,13 +12,13 @@ use db7_fs::{FileMode, FileSystem, OsFileSystem, StorageFile};
 
 /// Ключ сегмента в кеше. Объединяет идентификатор открытия линии и адрес сегмента в файле.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct SegmentKey {
+pub struct SegmentKey {
   /// Идентификатор открытия линии в этом кеше.
-  pub(crate) line: u64,
+  pub line: u64,
   /// Путь к файлу сегментного набора.
-  pub(crate) path: PathBuf,
+  pub path: PathBuf,
   /// Смещение начала сегмента от начала файла в байтах.
-  pub(crate) offset: u64,
+  pub offset: u64,
 }
 
 /// Содержимое сегмента и признак, что его изменения ещё нужно записать на диск.
@@ -94,7 +94,8 @@ impl Index {
   }
 }
 
-/// Общее зеркало сегментов открытых линий с ограничением размера буферов.
+/// Зеркало Кеширования Сегментов. Хранит сегменты в памяти, учитывает обращения
+/// и записывает изменённые сегменты в файловую систему.
 pub struct SegmentCacheMirror {
   /// Предельный суммарный размер буферов и резервов в байтах.
   segment_memory_limit_bytes: usize,
@@ -136,7 +137,7 @@ impl SegmentCacheMirror {
   }
 
   /// Возвращает файловую систему для открытия линий и их сегментов.
-  pub(crate) fn file_system(&self) -> &Arc<dyn FileSystem> {
+  pub fn file_system(&self) -> &Arc<dyn FileSystem> {
     &self.file_system
   }
 
@@ -147,7 +148,7 @@ impl SegmentCacheMirror {
   /// Регистрирует одно открытие линии и возвращает его уникальный в этом кеше идентификатор.
   ///
   /// Вызывает панику при исчерпании пространства идентификаторов.
-  pub(crate) fn register_line(&self) -> u64 {
+  pub fn register_line(&self) -> u64 {
     let mut index: MutexGuard<'_, Index> = self.index();
     let key: u64 = index.next_line;
     index.next_line = key.checked_add(1).expect("segment cache key space exhausted");
@@ -158,7 +159,7 @@ impl SegmentCacheMirror {
   ///
   /// `line` — идентификатор, полученный от [`Self::register_line`]. Чтобы сохранить
   /// изменения, перед удалением вызовите [`Self::flush_line`].
-  pub(crate) fn discard_line(&self, line: u64) {
+  pub fn discard_line(&self, line: u64) {
     let mut index: MutexGuard<'_, Index> = self.index();
     let mut discarded: usize = 0;
     index.entries.retain(|key: &SegmentKey, entry: &mut Entry| {
@@ -183,7 +184,7 @@ impl SegmentCacheMirror {
   ///
   /// Возвращает ошибку, если один сегмент превышает бюджет кеша либо чтение или
   /// запись при вытеснении завершились неудачно.
-  pub(crate) async fn get(self: &Arc<Self>, key: &SegmentKey, size: usize, owner: &Arc<dyn StorageFile>) -> io::Result<Pin> {
+  pub async fn get(self: &Arc<Self>, key: &SegmentKey, size: usize, owner: &Arc<dyn StorageFile>) -> io::Result<Pin> {
     if size > self.segment_memory_limit_bytes {
       return Err(io::Error::new(io::ErrorKind::InvalidInput, "segment exceeds cache capacity"));
     }
@@ -268,7 +269,7 @@ impl SegmentCacheMirror {
   ///
   /// `line` — идентификатор, полученный от [`Self::register_line`]. При ошибке записи
   /// соответствующий слот сохраняет признак изменений для повторной попытки.
-  pub(crate) async fn flush_line(self: &Arc<Self>, line: u64) -> io::Result<()> {
+  pub async fn flush_line(self: &Arc<Self>, line: u64) -> io::Result<()> {
     loop {
       let listener: event_listener::EventListener = self.changed.listen();
       if let Some(pins) = self.ready_line(line) {
@@ -403,7 +404,7 @@ impl Slot {
 }
 
 /// Дескриптор доступа к сегменту. Удерживает слот в кеше до своего освобождения.
-pub(crate) struct Pin {
+pub struct Pin {
   /// Кеш, из которого выдан дескриптор.
   cache: Arc<SegmentCacheMirror>,
   /// Закреплённый слот. При освобождении дескриптора ссылка извлекается перед снятием закрепления.
@@ -412,13 +413,13 @@ pub(crate) struct Pin {
 
 impl Pin {
   /// Вызывает `read` с байтами сегмента под блокировкой чтения и возвращает результат вызова.
-  pub(crate) async fn read<T>(&self, read: impl FnOnce(&[u8]) -> T) -> T {
+  pub async fn read<T>(&self, read: impl FnOnce(&[u8]) -> T) -> T {
     read(&self.slot.as_ref().unwrap().data.read().await.bytes)
   }
 
   /// Помечает слот изменённым и вызывает `modify` с изменяемым буфером под блокировкой записи.
   /// Возвращает результат вызова. Запись на диск происходит при сбросе или вытеснении слота.
-  pub(crate) async fn modify<T>(&self, modify: impl FnOnce(&mut [u8]) -> T) -> T {
+  pub async fn modify<T>(&self, modify: impl FnOnce(&mut [u8]) -> T) -> T {
     let mut data: async_lock::RwLockWriteGuard<'_, SlotData> = self.slot.as_ref().unwrap().data.write().await;
     data.dirty = true;
     modify(&mut data.bytes)
@@ -426,7 +427,7 @@ impl Pin {
 
   /// Записывает и синхронизирует изменённый сегмент, затем освобождает закрепление.
   /// Возвращает ошибку ввода-вывода. В этом случае слот сохраняет признак изменений.
-  pub(crate) async fn flush(self) -> io::Result<()> {
+  pub async fn flush(self) -> io::Result<()> {
     blocking::unblock(move || self.slot.as_ref().unwrap().write_back(self.cache.file_system.as_ref())).await
   }
 }
@@ -444,5 +445,5 @@ impl Drop for Pin {
 }
 
 #[cfg(test)]
-#[path = "segment_cache_aatst.rs"]
+#[path = "segment_cache_mirror_aatst.rs"]
 mod tests;

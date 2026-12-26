@@ -7,12 +7,12 @@ use std::{
 
 use async_lock::Mutex;
 use db7_fs::{FileMode, FileSystem, StorageFile};
+use db7_segment_cache_mirror::{Pin, SegmentCacheMirror, SegmentKey};
 
 use crate::{
-  Segment, SegmentCacheMirror, SegmentHeader, SegmentIndex, SegmentState,
+  Segment, SegmentHeader, SegmentIndex, SegmentState,
   free_list::{self, SetState},
   segment::{self, HEADER_FIELDS, NO_SEGMENT, bad_input, decode_index, encode_index, index_width, invalid},
-  segment_cache::{Pin, SegmentKey},
 };
 
 /// Размер общего префикса метаданных линии в байтах.

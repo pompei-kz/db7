@@ -7,8 +7,8 @@ edition.workspace = true
 async-lock = "3"
 blocking = "1"
 db7-fs = { path = "../db7-fs" }
-event-listener = "5"
+db7-segment-cache-mirror = { path = "../db7-segment-cache-mirror" }
 
 [dev-dependencies]
 db7-fs = { path = "../db7-fs", features = ["test-support"] }
-tokio = { version = "1", features = ["macros", "rt", "time"] }
+tokio = { version = "1", features = ["macros", "rt"] }

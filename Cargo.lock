@@ -315,6 +315,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "db7-segment-cache-mirror"
+version = "0.1.0"
+dependencies = [
+ "async-lock",
+ "blocking",
+ "db7-fs",
+ "event-listener",
+ "tokio",
+]
+
+[[package]]
 name = "db7-server"
 version = "0.1.0"
 dependencies = [
@@ -328,7 +339,7 @@ dependencies = [
  "async-lock",
  "blocking",
  "db7-fs",
- "event-listener",
+ "db7-segment-cache-mirror",
  "tokio",
 ]
 
