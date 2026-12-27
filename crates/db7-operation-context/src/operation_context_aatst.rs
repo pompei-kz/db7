@@ -6,7 +6,7 @@ use std::{io, sync::Arc};
 
 use db7_fs::{FileMode, FileSystem, MemoryFileSystem, StorageFile};
 use db7_segment_cache_mirror::SegmentCacheMirror;
-use db7_storage::{LineOptions, PhysicalTable, RowVersionHeader};
+use db7_storage::{LineOptions, PhysicalTable, RowVersionHeader, SegmentIndex};
 use db7_tr::{TransactionOptions, TransactionShortId, TransactionState, TransactionStore};
 
 use crate::{OperationContextGuard, OperationContextHandle, OperationContextManager, OperationDatabase, RowVersionRef, SnapshotId};
@@ -16,34 +16,51 @@ use crate::{OperationContextGuard, OperationContextHandle, OperationContextManag
 async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let root: &std::path::Path = fs.directory();
+  let table_id: u32 = 75;
+
+  // Подготовка 1. Записываем исходную таблицу и зафиксированную строку в файловую систему ОЗУ.
+  {
+    let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 1024, fs.clone())?);
+    let mut transactions: TransactionStore = TransactionStore::create(
+      cache.clone(),
+      TransactionOptions {
+        segment_size_bytes: 1024,
+        ..TransactionOptions::default()
+      },
+    )
+    .await?;
+    let mut table: PhysicalTable = PhysicalTable::create_versioned(
+      root,
+      table_id,
+      LineOptions {
+        segment_size_bytes: 1024,
+        ..LineOptions::default()
+      },
+      cache,
+    )
+    .await?;
+
+    let creator: TransactionShortId = transactions.begin_short(None).await?;
+    table.append(creator, b"old").await?;
+    table.flush().await?;
+    transactions.set_state_short(creator, TransactionState::Committed).await?;
+  }
+
+  // Подготовка 2. Открываем подготовленные файлы через новое зеркало и создаём операционную.
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 1024, fs.clone())?);
-  let transactions: TransactionStore = TransactionStore::create(
-    cache.clone(),
-    TransactionOptions {
-      segment_size_bytes: 1024,
-      ..TransactionOptions::default()
-    },
-  )
-  .await?;
+  let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
+  let table: PhysicalTable = PhysicalTable::open(root, table_id, cache).await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
-  let table: PhysicalTable = PhysicalTable::create_versioned(
-    root,
-    75,
-    LineOptions {
-      segment_size_bytes: 1024,
-      ..LineOptions::default()
-    },
-    cache,
-  )
-  .await?;
   db.register_table(table).await?;
+  let original: RowVersionRef = RowVersionRef {
+    table_id,
+    segment: SegmentIndex(0),
+    tuple: 0,
+  };
 
   let manager: OperationContextManager = OperationContextManager::default();
   let context: OperationContextHandle = manager.create(db.clone());
   let mut operation: OperationContextGuard<'_> = context.lock().await;
-  operation.begin_transaction()?;
-  let original: RowVersionRef = operation.insert_row(75, b"old").await?;
-  operation.commit_transaction().await?;
 
   //
   //
@@ -64,7 +81,7 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   drop(db);
 
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 1024, fs.clone())?);
-  let table: PhysicalTable = PhysicalTable::open(root, 75, cache.clone()).await?;
+  let table: PhysicalTable = PhysicalTable::open(root, table_id, cache.clone()).await?;
   let (old_header, old_body): (RowVersionHeader, Vec<u8>) = table.read(original).await?;
   let (new_header, new_body): (RowVersionHeader, Vec<u8>) = table.read(replacement).await?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
