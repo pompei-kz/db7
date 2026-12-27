@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeSet, io, sync::Arc};
 
-use db7_storage::{RowVersionHeader, RowVersionRef, VersionedTable};
+use db7_storage::{PhysicalTable, RowVersionHeader, RowVersionRef};
 use db7_tr::{TransactionShortId, TransactionState};
 
 use crate::{
@@ -143,7 +143,7 @@ impl OperationContext {
     let mut header: RowVersionHeader = self.check_update(&state, snapshot, address).await?;
     self.rollback_only = true;
     let id: TransactionShortId = self.issue(&mut state).await?;
-    let table: &mut VersionedTable = table_mut(&mut state, address.table_id)?;
+    let table: &mut PhysicalTable = table_mut(&mut state, address.table_id)?;
     let replacement: RowVersionRef = table.append(id, body).await?;
     header.invalidated_by_transaction_id = id.get();
     table.write_header(address, header).await?;
@@ -349,11 +349,11 @@ impl OperationContext {
   }
 }
 
-fn table(state: &DatabaseState, id: u32) -> io::Result<&VersionedTable> {
+fn table(state: &DatabaseState, id: u32) -> io::Result<&PhysicalTable> {
   state.tables.get(&id).ok_or_else(|| input("unknown table"))
 }
 
-fn table_mut(state: &mut DatabaseState, id: u32) -> io::Result<&mut VersionedTable> {
+fn table_mut(state: &mut DatabaseState, id: u32) -> io::Result<&mut PhysicalTable> {
   state.tables.get_mut(&id).ok_or_else(|| input("unknown table"))
 }
 

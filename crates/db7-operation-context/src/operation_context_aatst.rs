@@ -6,7 +6,7 @@ use std::{io, sync::Arc};
 
 use db7_fs::{FileMode, FileSystem, MemoryFileSystem, StorageFile};
 use db7_segment_cache_mirror::SegmentCacheMirror;
-use db7_storage::{LineOptions, RowVersionHeader, VersionedTable};
+use db7_storage::{LineOptions, PhysicalTable, RowVersionHeader};
 use db7_tr::{TransactionOptions, TransactionShortId, TransactionState, TransactionStore};
 
 use crate::{OperationContextGuard, OperationContextHandle, OperationContextManager, OperationDatabase, RowVersionRef, SnapshotId};
@@ -26,7 +26,7 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   )
   .await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
-  let table: VersionedTable = VersionedTable::create(
+  let table: PhysicalTable = PhysicalTable::create_versioned(
     root,
     75,
     LineOptions {
@@ -64,7 +64,7 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   drop(db);
 
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 1024, fs.clone())?);
-  let table: VersionedTable = VersionedTable::open(root, 75, cache.clone()).await?;
+  let table: PhysicalTable = PhysicalTable::open(root, 75, cache.clone()).await?;
   let (old_header, old_body): (RowVersionHeader, Vec<u8>) = table.read(original).await?;
   let (new_header, new_body): (RowVersionHeader, Vec<u8>) = table.read(replacement).await?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
@@ -125,7 +125,7 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   .store(cursor.as_ref())?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
-  let mut table: VersionedTable = VersionedTable::create(
+  let mut table: PhysicalTable = PhysicalTable::create_versioned(
     root,
     75,
     LineOptions {
@@ -191,7 +191,7 @@ async fn preserves_snapshot_after_commit_and_hides_rolled_back_versions() -> io:
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 8192, fs.clone())?);
   let store: TransactionStore = TransactionStore::create(cache.clone(), TransactionOptions::default()).await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(store));
-  db.register_table(VersionedTable::create(root, 75, LineOptions::default(), cache).await?)
+  db.register_table(PhysicalTable::create_versioned(root, 75, LineOptions::default(), cache).await?)
     .await?;
 
   let manager: OperationContextManager = OperationContextManager::default();

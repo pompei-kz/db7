@@ -11,7 +11,7 @@ use std::{
 use async_lock::Mutex as AsyncMutex;
 use db7_database::Database;
 use db7_segment_cache_mirror::SegmentCacheMirror;
-use db7_storage::VersionedTable;
+use db7_storage::PhysicalTable;
 use db7_tr::{TransactionShortId, TransactionStore};
 
 use crate::{OperationContext, OperationContextGuard, OperationContextHandle, OperationContextId, Snapshot, SnapshotId};
@@ -31,7 +31,7 @@ pub(crate) struct DatabaseState {
   pub(crate) transactions: TransactionStore,
 
   /// Открытые таблицы с заголовками версий.
-  pub(crate) tables: BTreeMap<u32, VersionedTable>,
+  pub(crate) tables: BTreeMap<u32, PhysicalTable>,
 
   /// Активные корневые транзакции и их операционные.
   pub(crate) roots: BTreeMap<TransactionShortId, OperationContextId>,
@@ -68,12 +68,15 @@ impl OperationDatabase {
   }
 
   /// Передаёт открытую таблицу в общий реестр операционных.
-  pub async fn register_table(&self, table: VersionedTable) -> io::Result<()> {
+  pub async fn register_table(&self, table: PhysicalTable) -> io::Result<()> {
+    if !table.has_row_versions() {
+      return Err(io::Error::new(io::ErrorKind::InvalidInput, "table has no row version headers"));
+    }
     if !Arc::ptr_eq(table.segment_cache(), &self.cache) {
       return Err(io::Error::new(io::ErrorKind::InvalidInput, "table uses another segment cache"));
     }
     let mut state: async_lock::MutexGuard<'_, DatabaseState> = self.state.lock().await;
-    let entry: std::collections::btree_map::Entry<'_, u32, VersionedTable> = state.tables.entry(table.id());
+    let entry: std::collections::btree_map::Entry<'_, u32, PhysicalTable> = state.tables.entry(table.id());
     if let std::collections::btree_map::Entry::Vacant(entry) = entry {
       entry.insert(table);
       Ok(())

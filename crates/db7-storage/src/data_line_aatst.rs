@@ -63,6 +63,8 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   //
 
   assert_eq!(structure_path, expected_structure);
+  assert_eq!(table.id(), 75);
+  assert!(!table.has_row_versions());
   assert_eq!(segment_path, PathBuf::from("75.0"));
   assert_eq!(initial_head, None);
 
