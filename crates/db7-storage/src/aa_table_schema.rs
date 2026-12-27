@@ -1,0 +1,261 @@
+//! Структурное описание колонок физической таблицы.
+//!
+//! Читает и кодирует схему и значения кортежей по единой раскладке. Поддерживает знаковые 32-битные числа и NULL.
+
+use std::io;
+
+use db7_common::ByteOrder;
+
+const INT_TYPE_CODE: u16 = 3;
+const TYPE_PARAMS_BYTES: usize = 16;
+const HAS_NULL_BITMAP: u8 = 1;
+
+/// Тип колонки, используемый при формировании её дескриптора и значения.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
+pub enum ColumnType {
+
+  /// Знаковое четырёхбайтовое целое число.
+  Int32,
+}
+
+/// Типизированное значение одной колонки при записи кортежа.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
+pub enum ColumnValue {
+
+  /// Отсутствующее значение.
+  Null,
+
+  /// Знаковое четырёхбайтовое целое число.
+  Int32(i32),
+}
+
+/// Описание колонок в порядке их расположения в кортеже.
+pub struct TableSchema<'a> {
+  /// Типы колонок физической таблицы.
+  columns: &'a [ColumnType],
+}
+
+/// Заголовок файла описания колонок.
+struct SchemaHeader {
+  /// Число дескрипторов.
+  column_count: u16,
+
+  /// Размер одного дескриптора.
+  entry_size_bytes: u16,
+}
+
+/// Дескриптор одной колонки в файле структуры.
+struct ColumnDescriptor {
+  /// Код типа колонки.
+  type_code: u16,
+
+  /// Параметры типа с нулевым резервом.
+  type_params: [u8; TYPE_PARAMS_BYTES],
+}
+
+/// Области перед значениями колонок в теле кортежа.
+struct TupleHeader {
+  /// Биты присутствия значений. Пустая карта означает, что все значения присутствуют.
+  null_bitmap: Vec<u8>,
+
+  /// Конечные смещения значений от начала их области.
+  end_offsets: Vec<u32>,
+}
+
+impl SchemaHeader {
+  fn read(bytes: &[u8]) -> io::Result<(Self, &[u8])> {
+    let (header, entries): (&[u8], &[u8]) = bytes.split_at_checked(4).ok_or_else(|| invalid("incomplete schema header"))?;
+    Ok((
+      Self {
+        column_count: u16::from_le_bytes(header[..2].try_into().unwrap()),
+        entry_size_bytes: u16::from_le_bytes(header[2..].try_into().unwrap()),
+      },
+      entries,
+    ))
+  }
+
+  fn write(&self, output: &mut Vec<u8>) {
+    output.extend_from_slice(&self.column_count.to_le_bytes());
+    output.extend_from_slice(&self.entry_size_bytes.to_le_bytes());
+  }
+}
+
+impl ColumnDescriptor {
+  const SIZE_BYTES: u16 = 2 + TYPE_PARAMS_BYTES as u16;
+
+  fn from_type(column: ColumnType) -> Self {
+    match column {
+      ColumnType::Int32 => {
+        let mut type_params: [u8; TYPE_PARAMS_BYTES] = [0; TYPE_PARAMS_BYTES];
+        type_params[0] = 4;
+        type_params[1] = 1;
+        Self {
+          type_code: INT_TYPE_CODE,
+          type_params,
+        }
+      }
+    }
+  }
+
+  fn read_type(entry: &[u8]) -> io::Result<ColumnType> {
+    let type_code: u16 = u16::from_le_bytes(entry[..2].try_into().unwrap());
+    let int32: Self = Self::from_type(ColumnType::Int32);
+    if type_code == int32.type_code && entry[2..] == int32.type_params {
+      Ok(ColumnType::Int32)
+    } else {
+      Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported column descriptor"))
+    }
+  }
+
+  fn write(&self, output: &mut Vec<u8>) {
+    output.extend_from_slice(&self.type_code.to_le_bytes());
+    output.extend_from_slice(&self.type_params);
+  }
+}
+
+impl TupleHeader {
+  fn read(bytes: &[u8], count: usize) -> io::Result<(Self, &[u8])> {
+    let (&flags, remaining): (&u8, &[u8]) = bytes.split_first().ok_or_else(|| invalid("missing tuple flags"))?;
+    if flags & !HAS_NULL_BITMAP != 0 {
+      return Err(invalid("invalid tuple flags"));
+    }
+
+    let bitmap_size: usize = if flags & HAS_NULL_BITMAP == 0 { 0 } else { count.div_ceil(8) };
+    let (bitmap, remaining): (&[u8], &[u8]) = remaining
+      .split_at_checked(bitmap_size)
+      .ok_or_else(|| invalid("incomplete tuple null bitmap"))?;
+    let (offsets, data): (&[u8], &[u8]) = remaining
+      .split_at_checked(count * 4)
+      .ok_or_else(|| invalid("incomplete tuple offsets"))?;
+    let end_offsets: Vec<u32> = offsets.as_chunks::<4>().0.iter().copied().map(u32::from_le_bytes).collect();
+    Ok((
+      Self {
+        null_bitmap: bitmap.to_vec(),
+        end_offsets,
+      },
+      data,
+    ))
+  }
+
+  fn write(&self, output: &mut Vec<u8>) {
+    let flags: u8 = if self.null_bitmap.is_empty() { 0 } else { HAS_NULL_BITMAP };
+    output.push(flags);
+    output.extend_from_slice(&self.null_bitmap);
+    for offset in &self.end_offsets {
+      output.extend_from_slice(&offset.to_le_bytes());
+    }
+  }
+}
+
+impl TableSchema<'_> {
+  /// Создаёт схему из типов колонок в порядке их следования.
+  pub const fn new(columns: &[ColumnType]) -> TableSchema<'_> {
+    TableSchema { columns }
+  }
+
+  /// Кодирует описание колонок в формате файла `<id>.struct`.
+  pub fn encode(&self) -> io::Result<Vec<u8>> {
+    let column_count: u16 = self.column_count()?;
+    let header: SchemaHeader = SchemaHeader {
+      column_count,
+      entry_size_bytes: ColumnDescriptor::SIZE_BYTES,
+    };
+    let mut output: Vec<u8> = Vec::new();
+    header.write(&mut output);
+    for &column in self.columns {
+      ColumnDescriptor::from_type(column).write(&mut output);
+    }
+    Ok(output)
+  }
+
+  /// Читает типы колонок из файла `<id>.struct`.
+  /// Возвращает ошибку для повреждённой схемы или неподдерживаемого типа.
+  pub fn decode_columns(bytes: &[u8]) -> io::Result<Vec<ColumnType>> {
+    let (header, entries): (SchemaHeader, &[u8]) = SchemaHeader::read(bytes)?;
+    let size: usize = usize::from(ColumnDescriptor::SIZE_BYTES);
+    if usize::from(header.entry_size_bytes) != size || entries.len() != usize::from(header.column_count) * size {
+      return Err(invalid("invalid schema descriptor size or count"));
+    }
+    entries.chunks_exact(size).map(ColumnDescriptor::read_type).collect()
+  }
+
+  /// Кодирует тело кортежа. Порядок байтов чисел берётся из метаданных линии.
+  /// Возвращает ошибку при несовпадении числа значений и колонок.
+  pub fn encode_tuple_body(&self, order: ByteOrder, values: &[ColumnValue]) -> io::Result<Vec<u8>> {
+    let count: usize = usize::from(self.column_count()?);
+    if count != values.len() {
+      return Err(io::Error::new(io::ErrorKind::InvalidInput, "tuple value count differs from schema"));
+    }
+
+    let mut header: TupleHeader = TupleHeader {
+      null_bitmap: if values.contains(&ColumnValue::Null) {
+        vec![0; count.div_ceil(8)]
+      } else {
+        Vec::new()
+      },
+      end_offsets: Vec::with_capacity(count),
+    };
+    let mut data: Vec<u8> = Vec::new();
+    for (index, (&column, &value)) in self.columns.iter().zip(values).enumerate() {
+      match (column, value) {
+        (_, ColumnValue::Null) => (),
+        (ColumnType::Int32, ColumnValue::Int32(number)) => {
+          let mut bytes: [u8; 4] = [0; 4];
+          order.put(&mut bytes, u64::from(number as u32));
+          data.extend_from_slice(&bytes);
+          if !header.null_bitmap.is_empty() {
+            header.null_bitmap[index / 8] |= 1 << (index % 8);
+          }
+        }
+      }
+      let end: u32 = u32::try_from(data.len())
+        .map_err(|_: std::num::TryFromIntError| io::Error::new(io::ErrorKind::InvalidInput, "tuple data exceeds u32"))?;
+      header.end_offsets.push(end);
+    }
+
+    let mut output: Vec<u8> = Vec::new();
+    header.write(&mut output);
+    output.extend_from_slice(&data);
+    Ok(output)
+  }
+
+  /// Читает значения из тела кортежа по схеме и порядку байтов линии.
+  /// Проверяет границы значений, их длину и согласованность с картой NULL.
+  pub fn decode_tuple_body(&self, order: ByteOrder, bytes: &[u8]) -> io::Result<Vec<ColumnValue>> {
+    let count: usize = usize::from(self.column_count()?);
+    let (header, data): (TupleHeader, &[u8]) = TupleHeader::read(bytes, count)?;
+    let mut start: usize = 0;
+    let mut values: Vec<ColumnValue> = Vec::with_capacity(count);
+    for (index, (&column, &end)) in self.columns.iter().zip(&header.end_offsets).enumerate() {
+      let end: usize = end as usize;
+      let field: &[u8] = data.get(start..end).ok_or_else(|| invalid("invalid tuple field offsets"))?;
+      let present: bool = header.null_bitmap.is_empty() || header.null_bitmap[index / 8] & (1 << (index % 8)) != 0;
+      let value: ColumnValue = match (column, present) {
+        (_, false) if field.is_empty() => ColumnValue::Null,
+        (ColumnType::Int32, true) if field.len() == 4 => ColumnValue::Int32(order.read(field) as i32),
+        _ => return Err(invalid("invalid tuple field length")),
+      };
+      values.push(value);
+      start = end;
+    }
+    if start != data.len() {
+      return Err(invalid("unexpected bytes after tuple fields"));
+    }
+    Ok(values)
+  }
+
+  fn column_count(&self) -> io::Result<u16> {
+    u16::try_from(self.columns.len())
+      .map_err(|_: std::num::TryFromIntError| io::Error::new(io::ErrorKind::InvalidInput, "too many table columns"))
+  }
+}
+
+fn invalid(message: &'static str) -> io::Error {
+  io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+#[cfg(test)]
+#[path = "aa_table_schema_aatst.rs"]
+mod tests;

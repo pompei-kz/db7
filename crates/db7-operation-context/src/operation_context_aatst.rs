@@ -4,9 +4,10 @@
 
 use std::{io, sync::Arc};
 
+use db7_common::ByteOrder;
 use db7_fs::{FileMode, FileSystem, MemoryFileSystem, StorageFile};
 use db7_segment_cache_mirror::SegmentCacheMirror;
-use db7_storage::{LineOptions, PhysicalTable, RowVersionHeader, SegmentIndex};
+use db7_storage::{ColumnType, ColumnValue, LineOptions, PhysicalTable, RowVersionHeader, SegmentIndex, TableSchema};
 use db7_tr::{TransactionOptions, TransactionShortId, TransactionState, TransactionStore};
 use db7_wal::{Wal, WalOptions};
 
@@ -62,11 +63,11 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
     )
     .await?;
 
-    fs.write(table.structure_path(), two_int_columns())?;
+    fs.write(table.structure_path(), two_int_columns().encode()?)?;
 
     let creator: TransactionShortId = transactions.begin_short(None).await?;
-    table.append(creator, &int_pair(10, -20)).await?;
-    table.append(creator, &int_pair(30, 40)).await?;
+    table.append(creator, &int_pair(10, -20)?).await?;
+    table.append(creator, &int_pair(30, 40)?).await?;
     table.flush().await?;
     transactions.set_state_short(creator, TransactionState::Committed).await?;
   }
@@ -76,7 +77,9 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   let mut wal: Wal = Wal::open_for_database(cache.clone()).await?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
   let table: PhysicalTable = PhysicalTable::open(root, table_id, cache).await?;
-  let schema: Vec<u8> = fs.read(table.structure_path())?;
+  let columns: Vec<ColumnType> = TableSchema::decode_columns(&fs.read(table.structure_path())?)?;
+  let schema: TableSchema<'_> = TableSchema::new(&columns);
+  let order: ByteOrder = table.line().metadata().data_byte_order;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
   db.register_table(table).await?;
 
@@ -88,11 +91,11 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   //
   operation.begin_transaction()?;
   let snapshot: SnapshotId = operation.create_snapshot().await?;
-  let original_body: Option<Vec<u8>> = operation.read_row(snapshot, original).await?;
-  let second_body: Option<Vec<u8>> = operation.read_row(snapshot, second).await?;
+  let original_body: Vec<u8> = operation.read_row(snapshot, original).await?.expect("original row is visible");
+  let second_body: Vec<u8> = operation.read_row(snapshot, second).await?.expect("second row is visible");
   let lazy: Option<TransactionShortId> = operation.transaction_id();
 
-  let replacement: RowVersionRef = operation.update_row(snapshot, original, &int_pair(10, -21)).await?;
+  let replacement: RowVersionRef = operation.update_row(snapshot, original, &int_pair(10, -21)?).await?;
   let tx: TransactionShortId = operation.transaction_id().expect("update allocates an ID");
   operation.close_snapshot(snapshot).await?;
   operation.commit_transaction().await?;
@@ -125,20 +128,38 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   //
   //
 
-  assert_eq!(schema, two_int_columns());
-  assert_eq!(original_body.as_deref(), Some(int_pair(10, -20).as_slice()));
-  assert_eq!(second_body.as_deref(), Some(int_pair(30, 40).as_slice()));
+  assert_eq!(columns, [ColumnType::Int32; 2]);
+  assert_eq!(
+    schema.decode_tuple_body(order, &original_body)?,
+    [ColumnValue::Int32(10), ColumnValue::Int32(-20)]
+  );
+  assert_eq!(
+    schema.decode_tuple_body(order, &second_body)?,
+    [ColumnValue::Int32(30), ColumnValue::Int32(40)]
+  );
   assert_eq!(lazy, None);
   assert_ne!(original, replacement);
   assert_eq!(committed, TransactionState::Committed);
 
-  assert_eq!(old_body, int_pair(10, -20));
+  assert_eq!(
+    schema.decode_tuple_body(order, &old_body)?,
+    [ColumnValue::Int32(10), ColumnValue::Int32(-20)]
+  );
   assert_eq!(old_header.invalidated_by_transaction_id, tx.get());
-  assert_eq!(new_body, int_pair(10, -21));
+  assert_eq!(
+    schema.decode_tuple_body(order, &new_body)?,
+    [ColumnValue::Int32(10), ColumnValue::Int32(-21)]
+  );
   assert_eq!(new_header.created_by_transaction_id, tx.get());
   assert_eq!(invisible, None);
-  assert_eq!(visible.as_deref(), Some(int_pair(10, -21).as_slice()));
-  assert_eq!(unchanged.as_deref(), Some(int_pair(30, 40).as_slice()));
+  assert_eq!(
+    schema.decode_tuple_body(order, &visible.expect("replacement is visible"))?,
+    [ColumnValue::Int32(10), ColumnValue::Int32(-21)]
+  );
+  assert_eq!(
+    schema.decode_tuple_body(order, &unchanged.expect("second row is still visible"))?,
+    [ColumnValue::Int32(30), ColumnValue::Int32(40)]
+  );
   Ok(())
 }
 
