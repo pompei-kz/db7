@@ -10,6 +10,8 @@
 
 Use the indentation configured in `rustfmt.toml`, `snake_case` for modules and functions, and `UpperCamelCase` for types.
 
+Названия структур с собственным двоичным форматом чтения и записи заканчивайте на `_DATA`, например `RowVersionHeader_DATA`. Названия структур битовых полей заканчивайте на `_FLAGS`, например `RowVersion_FLAGS`. Для этих объявлений локально разрешайте `non_camel_case_types`.
+
 In nonempty structs, traits, and enums, leave one blank line after the opening brace or parenthesis and between adjacent fields, items, or variants. Keep documentation comments and attributes attached to their declaration. Apply `#[rustfmt::skip]` to preserve the opening blank line. Write tuple structs with fields on separate lines.
 
 Give every local `let` binding an explicit type. For destructuring, annotate the type of the whole pattern. Bindings in `for`, `match`, `if let`, and `while let` take their types from the expression because Rust does not allow type annotations on those patterns.
