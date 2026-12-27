@@ -4,12 +4,17 @@
 
 use std::io;
 
+use db7_common::ByteOrder;
 use db7_tr::TransactionShortId;
 
 use crate::SegmentIndex;
 
-pub(crate) const HEADER_BYTES: usize = 9;
-const FROZEN: u8 = 1;
+/// Размер транзакционного заголовка в байтах.
+#[expect(non_upper_case_globals, reason = "keeps the type name in the size constant")]
+pub(crate) const RowVersionHeader_SIZE_BYTES: usize = size_of::<RowVersionHeader>();
+
+const _: () = assert!(RowVersionHeader_SIZE_BYTES == 9);
+const _: () = assert!(size_of::<Option<TransactionShortId>>() == 4);
 
 /// Адрес версии строки в наборе DATA.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,57 +31,87 @@ pub struct RowVersionRef {
   pub tuple_index: usize,
 }
 
-/// Поля транзакционного заголовка кортежа.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Флаги транзакционного заголовка.
+#[bitfield_struct::bitfield(u8)]
+#[derive(PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-pub struct RowVersionHeader {
-
-  /// ID создателя или служебное значение окончательного исхода.
-  pub created_by_transaction_id: u32,
-
-  /// ID удаления, ноль для отсутствия и единица для окончательного удаления.
-  pub invalidated_by_transaction_id: u32,
+pub struct RowVersionFlags {
 
   /// Создание зафиксировано и предшествует всем снимкам.
   pub created_by_transaction_id_frozen: bool,
+
+  /// Зарезервированные биты.
+  #[bits(7)]
+  reserved: u8,
+}
+
+/// Поля транзакционного заголовка кортежа.
+#[repr(C, packed)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::NoUninit, bytemuck::CheckedBitPattern)]
+#[rustfmt::skip]
+pub struct RowVersionHeader {
+
+  /// Ненулевой короткий ID транзакции, создавшей версию.
+  pub created_by_transaction_id: TransactionShortId,
+
+  /// Короткий ID транзакции, сделавшей версию недействительной. При отсутствии хранится ноль.
+  pub invalidated_by_transaction_id: Option<TransactionShortId>,
+
+  /// Транзакционные флаги версии.
+  pub flags: RowVersionFlags,
 }
 
 impl RowVersionHeader {
   /// Создаёт заголовок новой версии.
   pub fn new(creator: TransactionShortId) -> Self {
     Self {
-      created_by_transaction_id: creator.get(),
-      invalidated_by_transaction_id: 0,
-      created_by_transaction_id_frozen: false,
+      created_by_transaction_id: creator,
+      invalidated_by_transaction_id: None,
+      flags: RowVersionFlags::new(),
     }
   }
 
-  pub(crate) fn decode(bytes: &[u8]) -> io::Result<Self> {
-    if bytes.len() < HEADER_BYTES || bytes[8] & !FROZEN != 0 {
+  fn convert_byte_order(self, order: ByteOrder) -> Self {
+    let Self {
+      created_by_transaction_id,
+      invalidated_by_transaction_id,
+      flags,
+    }: Self = self;
+    Self {
+      created_by_transaction_id: Self::convert_id(created_by_transaction_id, order),
+      invalidated_by_transaction_id: invalidated_by_transaction_id.map(|id: TransactionShortId| Self::convert_id(id, order)),
+      flags,
+    }
+  }
+
+  fn convert_id(id: TransactionShortId, order: ByteOrder) -> TransactionShortId {
+    TransactionShortId::new(order.convert_u32(id.get())).expect("byte order preserves a nonzero ID")
+  }
+
+  pub(crate) fn decode(bytes: &[u8], order: ByteOrder) -> io::Result<Self> {
+    let encoded: Self = bytemuck::checked::try_pod_read_unaligned(
+      bytes
+        .get(..RowVersionHeader_SIZE_BYTES)
+        .ok_or_else(|| invalid("incomplete row version header"))?,
+    )
+    .map_err(|_: bytemuck::checked::CheckedCastError| invalid("invalid row version header"))?;
+    let header: Self = encoded.convert_byte_order(order);
+    if header.flags.reserved() != 0 {
       return Err(invalid("invalid row version header"));
     }
-
-    let creator: u32 = u32::from_le_bytes(bytes[..4].try_into().unwrap());
-    let frozen: bool = bytes[8] & FROZEN != 0;
-
-    if creator == 0 || (frozen && creator != 2) {
-      return Err(invalid("invalid row creator"));
-    }
-
-    Ok(Self {
-      created_by_transaction_id: creator,
-      invalidated_by_transaction_id: u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
-      created_by_transaction_id_frozen: frozen,
-    })
+    Ok(header)
   }
 
-  pub(crate) fn write(self, bytes: &mut [u8]) {
-    bytes[..4].copy_from_slice(&self.created_by_transaction_id.to_le_bytes());
-    bytes[4..8].copy_from_slice(&self.invalidated_by_transaction_id.to_le_bytes());
-    bytes[8] = u8::from(self.created_by_transaction_id_frozen);
+  pub(crate) fn write(self, bytes: &mut [u8], order: ByteOrder) {
+    let encoded: Self = self.convert_byte_order(order);
+    bytes[..RowVersionHeader_SIZE_BYTES].copy_from_slice(bytemuck::bytes_of(&encoded));
   }
 }
 
 fn invalid(message: &'static str) -> io::Error {
   io::Error::new(io::ErrorKind::InvalidData, message)
 }
+
+#[cfg(test)]
+#[path = "aa_row_version_aatst.rs"]
+mod tests;

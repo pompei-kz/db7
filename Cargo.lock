@@ -94,6 +94,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
+name = "bitfield-struct"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ca6739863c590881f038d033a146c51ddae239186a4327014839fd864f44ed5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -119,6 +130,26 @@ dependencies = [
  "futures-io",
  "futures-lite",
  "piper",
+]
+
+[[package]]
+name = "bytemuck"
+version = "1.25.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
+dependencies = [
+ "bytemuck_derive",
+]
+
+[[package]]
+name = "bytemuck_derive"
+version = "1.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -315,6 +346,7 @@ version = "0.1.0"
 name = "db7-database"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "db7-common",
  "db7-fs",
 ]
@@ -366,7 +398,9 @@ name = "db7-storage"
 version = "0.1.0"
 dependencies = [
  "async-lock",
+ "bitfield-struct",
  "blocking",
+ "bytemuck",
  "db7-common",
  "db7-fs",
  "db7-segment-cache-mirror",
@@ -378,7 +412,9 @@ dependencies = [
 name = "db7-tr"
 version = "0.1.0"
 dependencies = [
+ "bitfield-struct",
  "blocking",
+ "bytemuck",
  "db7-common",
  "db7-database",
  "db7-fs",
@@ -399,6 +435,7 @@ name = "db7-wal"
 version = "0.1.0"
 dependencies = [
  "blocking",
+ "bytemuck",
  "db7-common",
  "db7-database",
  "db7-fs",

@@ -119,7 +119,9 @@ impl OperationContext {
   pub async fn read_row(&self, snapshot: SnapshotId, address: RowVersionRef) -> io::Result<Option<Vec<u8>>> {
     let state: async_lock::MutexGuard<'_, DatabaseState> = self.database.state.lock().await;
     let snapshot: &Snapshot = self.get_snapshot(&state, snapshot)?;
-    let (header, body): (RowVersionHeader, Vec<u8>) = table(&state, address.table_id)?.read(address).await?;
+    let Some((header, body)): Option<(RowVersionHeader, Vec<u8>)> = table(&state, address.table_id)?.read_slot(address).await? else {
+      return Ok(None);
+    };
     Ok(
       visibility::visible(&state.transactions, snapshot, self.transaction_id(), header)
         .await?
@@ -149,7 +151,7 @@ impl OperationContext {
     let id: TransactionShortId = self.issue(&mut state).await?;
     let table: &mut PhysicalTable = table_mut(&mut state, address.table_id)?;
     let replacement: RowVersionRef = table.append(id, body).await?;
-    header.invalidated_by_transaction_id = id.get();
+    header.invalidated_by_transaction_id = Some(id);
     table.write_header(address, header).await?;
     self.rollback_only = false;
     Ok(replacement)
@@ -161,7 +163,7 @@ impl OperationContext {
     let mut state: async_lock::MutexGuard<'_, DatabaseState> = database.state.lock().await;
     let mut header: RowVersionHeader = self.check_update(&state, snapshot, address).await?;
     self.rollback_only = true;
-    header.invalidated_by_transaction_id = self.issue(&mut state).await?.get();
+    header.invalidated_by_transaction_id = Some(self.issue(&mut state).await?);
     table_mut(&mut state, address.table_id)?.write_header(address, header).await?;
     self.rollback_only = false;
     Ok(())
@@ -334,7 +336,7 @@ impl OperationContext {
     if !visibility::visible(&state.transactions, snapshot, self.transaction_id(), header).await? {
       return Err(input("row version is not visible"));
     }
-    if let Some(id) = TransactionShortId::new(header.invalidated_by_transaction_id) {
+    if let Some(id) = header.invalidated_by_transaction_id {
       let outcome: Outcome = visibility::outcome(&state.transactions, id).await?;
       if outcome.state != TransactionState::Aborted {
         return Err(io::Error::new(io::ErrorKind::WouldBlock, "row version already modified"));

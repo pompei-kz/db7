@@ -8,7 +8,24 @@ use db7_fs::{FileMode, FileSystem, StorageFile};
 
 const HEADER: &[u8; 5] = b"DB7D\x01";
 const FIELD_BYTES: usize = 16;
-const META_BYTES: usize = HEADER.len() + 2 * FIELD_BYTES;
+const META_BYTES: usize = size_of::<DatabaseMetaRecord>();
+const _: () = assert!(META_BYTES == 37);
+
+/// Фиксированный префикс метафайла БД.
+#[repr(C, packed)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[rustfmt::skip]
+struct DatabaseMetaRecord {
+
+  /// Сигнатура с версией формата.
+  header: [u8; HEADER.len()],
+
+  /// Префикс транзакций.
+  transaction_prefix: [u8; FIELD_BYTES],
+
+  /// Префикс WAL.
+  wal_prefix: [u8; FIELD_BYTES],
+}
 
 /// Префиксы файлов WAL и хранилища транзакций.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,15 +82,13 @@ pub fn validate_file_prefix(prefix: &str) -> io::Result<()> {
 
 pub(crate) fn write(root: &Path, fs: &dyn FileSystem, prefixes: &DatabaseFilePrefixes) -> io::Result<()> {
   prefixes.validate()?;
-  let mut bytes: [u8; META_BYTES] = [0; META_BYTES];
-  bytes[..HEADER.len()].copy_from_slice(HEADER);
-  let start: usize = HEADER.len();
-  bytes[start..start + prefixes.transaction_prefix.len()].copy_from_slice(prefixes.transaction_prefix.as_bytes());
-  let start: usize = start + FIELD_BYTES;
-  bytes[start..start + prefixes.wal_prefix.len()].copy_from_slice(prefixes.wal_prefix.as_bytes());
-
+  let record: DatabaseMetaRecord = DatabaseMetaRecord {
+    header: *HEADER,
+    transaction_prefix: encode_prefix(&prefixes.transaction_prefix),
+    wal_prefix: encode_prefix(&prefixes.wal_prefix),
+  };
   let file: Box<dyn StorageFile> = fs.open(&root.join("db.meta"), FileMode::CreateNew)?;
-  file.write_all_at(0, &bytes)?;
+  file.write_all_at(0, bytemuck::bytes_of(&record))?;
   file.sync_all()?;
   fs.sync_directory(root)
 }
@@ -85,16 +100,22 @@ pub(crate) fn read(root: &Path, fs: &dyn FileSystem) -> io::Result<DatabaseFileP
     return Err(invalid());
   }
   file.read_exact_at(0, &mut bytes)?;
-  if &bytes[..HEADER.len()] != HEADER {
+  let record: DatabaseMetaRecord = bytemuck::pod_read_unaligned(&bytes);
+  if &record.header != HEADER {
     return Err(invalid());
   }
-  let middle: usize = HEADER.len() + FIELD_BYTES;
   let prefixes: DatabaseFilePrefixes = DatabaseFilePrefixes {
-    transaction_prefix: decode(&bytes[HEADER.len()..middle])?,
-    wal_prefix: decode(&bytes[middle..])?,
+    transaction_prefix: decode(&record.transaction_prefix)?,
+    wal_prefix: decode(&record.wal_prefix)?,
   };
   prefixes.validate().map_err(|_: io::Error| invalid())?;
   Ok(prefixes)
+}
+
+fn encode_prefix(prefix: &str) -> [u8; FIELD_BYTES] {
+  let mut field: [u8; FIELD_BYTES] = [0; FIELD_BYTES];
+  field[..prefix.len()].copy_from_slice(prefix.as_bytes());
+  field
 }
 
 fn decode(bytes: &[u8]) -> io::Result<String> {

@@ -32,6 +32,26 @@ impl ByteOrder {
     }
   }
 
+  /// Преобразует `u16` между порядком платформы и выбранным порядком.
+  pub fn convert_u16(self, value: u16) -> u16 {
+    if self == Self::NATIVE { value } else { value.swap_bytes() }
+  }
+
+  /// Преобразует `u32` между порядком платформы и выбранным порядком.
+  pub fn convert_u32(self, value: u32) -> u32 {
+    if self == Self::NATIVE { value } else { value.swap_bytes() }
+  }
+
+  /// Преобразует `u64` между порядком платформы и выбранным порядком.
+  pub fn convert_u64(self, value: u64) -> u64 {
+    if self == Self::NATIVE { value } else { value.swap_bytes() }
+  }
+
+  /// Преобразует `i32` между порядком платформы и выбранным порядком.
+  pub fn convert_i32(self, value: i32) -> i32 {
+    if self == Self::NATIVE { value } else { value.swap_bytes() }
+  }
+
   /// Записывает младшие байты числа в буфер в выбранном порядке.
   /// Вызывает панику, если длина буфера больше восьми байт.
   pub fn put(self, target: &mut [u8], value: u64) {

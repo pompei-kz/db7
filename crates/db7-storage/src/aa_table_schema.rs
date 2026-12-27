@@ -8,7 +8,9 @@ use db7_common::ByteOrder;
 
 const INT_TYPE_CODE: u16 = 3;
 const TYPE_PARAMS_BYTES: usize = 16;
-const HAS_NULL_BITMAP: u8 = 1;
+const _: () = assert!(size_of::<SchemaHeader>() == 4);
+const _: () = assert!(size_of::<ColumnDescriptor>() == 18);
+const _: () = assert!(size_of::<IntColumnParams>() == TYPE_PARAMS_BYTES);
 
 /// Тип колонки, используемый при формировании её дескриптора и значения.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +42,8 @@ pub struct TableSchema<'a> {
 }
 
 /// Заголовок файла описания колонок.
+#[repr(C, packed)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
 struct SchemaHeader {
 
@@ -51,6 +55,8 @@ struct SchemaHeader {
 }
 
 /// Дескриптор одной колонки в файле структуры.
+#[repr(C, packed)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
 struct ColumnDescriptor {
 
@@ -59,6 +65,35 @@ struct ColumnDescriptor {
 
   /// Параметры типа с нулевым резервом.
   type_params: [u8; TYPE_PARAMS_BYTES],
+}
+
+/// Параметры целочисленной колонки.
+#[repr(C, packed)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[rustfmt::skip]
+struct IntColumnParams {
+
+  /// Ширина целого в байтах.
+  size_bytes: u8,
+
+  /// Код знаковости.
+  signed: u8,
+
+  /// Зарезервированные байты.
+  reserved: [u8; 14],
+}
+
+/// Флаги тела кортежа.
+#[bitfield_struct::bitfield(u8)]
+#[rustfmt::skip]
+struct TupleFlags {
+
+  /// Тело содержит карту присутствующих значений.
+  has_null_bitmap: bool,
+
+  /// Зарезервированные биты.
+  #[bits(7)]
+  reserved: u8,
 }
 
 /// Области перед значениями колонок в теле кортежа.
@@ -73,71 +108,94 @@ struct TupleHeader {
 }
 
 impl SchemaHeader {
-  fn read(bytes: &[u8]) -> io::Result<(Self, &[u8])> {
-    let (header, entries): (&[u8], &[u8]) = bytes.split_at_checked(4).ok_or_else(|| invalid("incomplete schema header"))?;
-    Ok((
-      Self {
-        column_count: u16::from_le_bytes(header[..2].try_into().unwrap()),
-        entry_size_bytes: u16::from_le_bytes(header[2..].try_into().unwrap()),
-      },
-      entries,
-    ))
+  fn convert(self) -> Self {
+    let Self {
+      column_count,
+      entry_size_bytes,
+    }: Self = self;
+    Self {
+      column_count: column_count.to_le(),
+      entry_size_bytes: entry_size_bytes.to_le(),
+    }
   }
 
-  fn write(&self, output: &mut Vec<u8>) {
-    output.extend_from_slice(&self.column_count.to_le_bytes());
-    output.extend_from_slice(&self.entry_size_bytes.to_le_bytes());
+  fn read(bytes: &[u8]) -> io::Result<(Self, &[u8])> {
+    let (header, entries): (&[u8], &[u8]) = bytes
+      .split_at_checked(size_of::<Self>())
+      .ok_or_else(|| invalid("incomplete schema header"))?;
+    let disk: Self = bytemuck::pod_read_unaligned(header);
+    Ok((disk.convert(), entries))
+  }
+
+  fn write(self, output: &mut Vec<u8>) {
+    output.extend_from_slice(bytemuck::bytes_of(&self.convert()));
   }
 }
 
 impl ColumnDescriptor {
-  const SIZE_BYTES: u16 = 2 + TYPE_PARAMS_BYTES as u16;
+  const SIZE_BYTES: u16 = size_of::<Self>() as u16;
 
   fn from_type(column: ColumnType) -> Self {
     match column {
       ColumnType::Int32 => {
-        let mut type_params: [u8; TYPE_PARAMS_BYTES] = [0; TYPE_PARAMS_BYTES];
-        type_params[0] = 4;
-        type_params[1] = 1;
+        let parameters: IntColumnParams = IntColumnParams {
+          size_bytes: 4,
+          signed: 1,
+          reserved: [0; 14],
+        };
         Self {
           type_code: INT_TYPE_CODE,
-          type_params,
+          type_params: bytemuck::cast(parameters),
         }
       }
     }
   }
 
+  fn convert(self) -> Self {
+    let Self { type_code, type_params }: Self = self;
+    Self {
+      type_code: type_code.to_le(),
+      type_params,
+    }
+  }
+
   fn read_type(entry: &[u8]) -> io::Result<ColumnType> {
-    let type_code: u16 = u16::from_le_bytes(entry[..2].try_into().unwrap());
+    let disk: Self = bytemuck::pod_read_unaligned(entry);
+    let stored: Self = disk.convert();
     let int32: Self = Self::from_type(ColumnType::Int32);
-    if type_code == int32.type_code && entry[2..] == int32.type_params {
+    if stored.type_code == int32.type_code && stored.type_params == int32.type_params {
       Ok(ColumnType::Int32)
     } else {
       Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported column descriptor"))
     }
   }
 
-  fn write(&self, output: &mut Vec<u8>) {
-    output.extend_from_slice(&self.type_code.to_le_bytes());
-    output.extend_from_slice(&self.type_params);
+  fn write(self, output: &mut Vec<u8>) {
+    output.extend_from_slice(bytemuck::bytes_of(&self.convert()));
   }
 }
 
 impl TupleHeader {
   fn read(bytes: &[u8], count: usize) -> io::Result<(Self, &[u8])> {
     let (&flags, remaining): (&u8, &[u8]) = bytes.split_first().ok_or_else(|| invalid("missing tuple flags"))?;
-    if flags & !HAS_NULL_BITMAP != 0 {
+    let flags: TupleFlags = TupleFlags::from_bits(flags);
+    if flags.reserved() != 0 {
       return Err(invalid("invalid tuple flags"));
     }
 
-    let bitmap_size: usize = if flags & HAS_NULL_BITMAP == 0 { 0 } else { count.div_ceil(8) };
+    let bitmap_size: usize = if flags.has_null_bitmap() { count.div_ceil(8) } else { 0 };
     let (bitmap, remaining): (&[u8], &[u8]) = remaining
       .split_at_checked(bitmap_size)
       .ok_or_else(|| invalid("incomplete tuple null bitmap"))?;
     let (offsets, data): (&[u8], &[u8]) = remaining
       .split_at_checked(count * 4)
       .ok_or_else(|| invalid("incomplete tuple offsets"))?;
-    let end_offsets: Vec<u32> = offsets.as_chunks::<4>().0.iter().copied().map(u32::from_le_bytes).collect();
+    let end_offsets: Vec<u32> = offsets
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .map(|bytes: &[u8; 4]| u32::from_le(bytemuck::cast(*bytes)))
+      .collect();
     Ok((
       Self {
         null_bitmap: bitmap.to_vec(),
@@ -148,11 +206,11 @@ impl TupleHeader {
   }
 
   fn write(&self, output: &mut Vec<u8>) {
-    let flags: u8 = if self.null_bitmap.is_empty() { 0 } else { HAS_NULL_BITMAP };
-    output.push(flags);
+    let flags: TupleFlags = TupleFlags::new().with_has_null_bitmap(!self.null_bitmap.is_empty());
+    output.push(flags.into_bits());
     output.extend_from_slice(&self.null_bitmap);
     for offset in &self.end_offsets {
-      output.extend_from_slice(&offset.to_le_bytes());
+      output.extend_from_slice(bytemuck::bytes_of(&offset.to_le()));
     }
   }
 }
@@ -210,9 +268,8 @@ impl TableSchema<'_> {
       match (column, value) {
         (_, ColumnValue::Null) => (),
         (ColumnType::Int32, ColumnValue::Int32(number)) => {
-          let mut bytes: [u8; 4] = [0; 4];
-          order.put(&mut bytes, u64::from(number as u32));
-          data.extend_from_slice(&bytes);
+          let encoded: i32 = order.convert_i32(number);
+          data.extend_from_slice(bytemuck::bytes_of(&encoded));
           if !header.null_bitmap.is_empty() {
             header.null_bitmap[index / 8] |= 1 << (index % 8);
           }
@@ -242,7 +299,7 @@ impl TableSchema<'_> {
       let present: bool = header.null_bitmap.is_empty() || header.null_bitmap[index / 8] & (1 << (index % 8)) != 0;
       let value: ColumnValue = match (column, present) {
         (_, false) if field.is_empty() => ColumnValue::Null,
-        (ColumnType::Int32, true) if field.len() == 4 => ColumnValue::Int32(order.read(field) as i32),
+        (ColumnType::Int32, true) if field.len() == 4 => ColumnValue::Int32(order.convert_i32(bytemuck::pod_read_unaligned(field))),
         _ => return Err(invalid("invalid tuple field length")),
       };
       values.push(value);

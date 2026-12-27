@@ -11,7 +11,7 @@ mod free_list;
 mod segment;
 
 pub use aa_data_line::{DataLineLayout, DataLineMeta, LineOptions};
-pub use aa_row_version::{RowVersionHeader, RowVersionRef};
+pub use aa_row_version::{RowVersionFlags, RowVersionHeader, RowVersionRef};
 pub use aa_table_schema::{ColumnType, ColumnValue, TableSchema};
 pub use data_line::DataLine;
 pub use data_line_physical_table::{PhysicalTable, PhysicalTableLayout, PhysicalTableSegmentSet};

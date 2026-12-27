@@ -27,7 +27,7 @@ async fn packs_states_and_parents_and_reopens_without_reusing_ids() -> io::Resul
   let mut store: TransactionStore = TransactionStore::create(cache.clone(), test_options()).await?;
   let unissued: TransactionFullId = TransactionFullId {
     epoch: 0,
-    short_id: TransactionShortId::new(2).unwrap(),
+    short_id: TransactionShortId::new(1).unwrap(),
   };
 
   //
@@ -38,7 +38,7 @@ async fn packs_states_and_parents_and_reopens_without_reusing_ids() -> io::Resul
   let child: TransactionFullId = store.begin(Some(parent)).await?;
   let aborted: TransactionFullId = store.begin(None).await?;
   let mut last: TransactionFullId = aborted;
-  for _ in 5..=16 {
+  for _ in 4..=16 {
     last = store.begin(None).await?;
   }
 
@@ -72,11 +72,11 @@ async fn packs_states_and_parents_and_reopens_without_reusing_ids() -> io::Resul
   assert_eq!(reopened.parent(parent).await?, None);
   assert_eq!(reopened.parent(child).await?, Some(parent.short_id));
 
-  assert_eq!(fs.read(fs.directory().join("сделки.state.0"))?, [0b1101_0000, 2, 0, 0]);
+  assert_eq!(fs.read(fs.directory().join("сделки.state.0"))?, [0b1011_0100, 0, 0, 0]);
   assert_eq!(fs.read(fs.directory().join("сделки.state.1"))?, [1, 0, 0, 0]);
-  assert_eq!(fs.read(fs.directory().join("сделки.parent.3"))?, 2u32.to_le_bytes());
+  assert_eq!(fs.read(fs.directory().join("сделки.parent.2"))?, 1u32.to_le_bytes());
   assert!(TransactionShortId::new(0).is_none());
-  assert!(TransactionShortId::new(1).is_none());
+  assert!(TransactionShortId::new(1).is_some());
   Ok(())
 }
 
@@ -140,7 +140,7 @@ async fn begin__restores_last_confirmed_boundary_after_io_failure() -> io::Resul
     store.set_state(confirmed, TransactionState::Committed).await?;
     let pending: TransactionFullId = TransactionFullId {
       epoch: 0,
-      short_id: TransactionShortId::new(3).unwrap(),
+      short_id: TransactionShortId::new(2).unwrap(),
     };
     fs.fault.store(fault, Ordering::SeqCst);
 
@@ -198,7 +198,7 @@ async fn wraps_short_ids_without_retiring_the_high_zone() -> io::Result<()> {
 
   assert!(blocked.is_err());
   assert_eq!(last_before_issue, Some(high));
-  assert_eq!(low.get(), 2);
+  assert_eq!(low.get(), 1);
   assert_eq!(opened.epoch(), 1);
   assert_eq!(previous_state, TransactionState::InProgress);
   assert_eq!(previous_parent, Some(high));
@@ -227,7 +227,7 @@ fn compares_short_ids_using_rollover_zones() {
 
   assert_eq!(size_of::<Option<TransactionShortId>>(), 4);
   assert!(TransactionShortId::new(0).is_none());
-  assert!(TransactionShortId::new(1).is_none());
+  assert!(TransactionShortId::new(1).is_some());
 
   assert!(low.is_low());
   assert!(!middle.is_low());

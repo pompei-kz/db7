@@ -21,7 +21,8 @@ use crate::{
 };
 
 /// Размер общего префикса метаданных линии в байтах.
-const META_PREFIX_BYTES: usize = 13;
+const META_PREFIX_BYTES: usize = size_of::<DataLineMetaRecord>();
+const _: () = assert!(META_PREFIX_BYTES == 13);
 /// Размер одной ссылки на голову списка свободных сегментов в байтах.
 const HEAD_BYTES: usize = 8;
 
@@ -60,24 +61,77 @@ pub struct DataLine<L: DataLineLayout> {
   layout: PhantomData<L>,
 }
 
+/// Двоичный префикс метаданных линии с ещё не проверенным кодом порядка.
+#[repr(C, packed)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[rustfmt::skip]
+struct DataLineMetaRecord {
+
+  /// Код типа структуры.
+  struct_type: u16,
+
+  /// Размер сегмента.
+  segment_size_bytes: u32,
+
+  /// Число сегментов в файле.
+  segment_count_on_file: u32,
+
+  /// Код порядка байтов данных.
+  data_byte_order: u8,
+
+  /// Размер заголовка сегмента.
+  segment_header_size_bytes: u16,
+}
+
+impl DataLineMetaRecord {
+  fn convert(self) -> Self {
+    let Self {
+      struct_type,
+      segment_size_bytes,
+      segment_count_on_file,
+      data_byte_order,
+      segment_header_size_bytes,
+    }: Self = self;
+    Self {
+      struct_type: struct_type.to_le(),
+      segment_size_bytes: segment_size_bytes.to_le(),
+      segment_count_on_file: segment_count_on_file.to_le(),
+      data_byte_order,
+      segment_header_size_bytes: segment_header_size_bytes.to_le(),
+    }
+  }
+}
+
 impl DataLineMeta {
   fn encode(self) -> [u8; META_PREFIX_BYTES] {
-    let mut bytes: [u8; META_PREFIX_BYTES] = [0; META_PREFIX_BYTES];
-    bytes[..2].copy_from_slice(&self.struct_type.to_le_bytes());
-    bytes[2..6].copy_from_slice(&self.segment_size_bytes.to_le_bytes());
-    bytes[6..10].copy_from_slice(&self.segment_count_on_file.to_le_bytes());
-    bytes[10] = self.data_byte_order as u8;
-    bytes[11..13].copy_from_slice(&self.segment_header_size_bytes.to_le_bytes());
-    bytes
+    let Self {
+      struct_type,
+      segment_size_bytes,
+      segment_count_on_file,
+      data_byte_order,
+      segment_header_size_bytes,
+    }: Self = self;
+    bytemuck::cast(
+      DataLineMetaRecord {
+        struct_type,
+        segment_size_bytes,
+        segment_count_on_file,
+        data_byte_order: data_byte_order as u8,
+        segment_header_size_bytes,
+      }
+      .convert(),
+    )
   }
 
   fn decode(bytes: [u8; META_PREFIX_BYTES]) -> io::Result<Self> {
+    let record: DataLineMetaRecord = bytemuck::cast(bytes);
+    let record: DataLineMetaRecord = record.convert();
     Ok(Self {
-      struct_type: u16::from_le_bytes(bytes[..2].try_into().unwrap()),
-      segment_size_bytes: u32::from_le_bytes(bytes[2..6].try_into().unwrap()),
-      segment_count_on_file: u32::from_le_bytes(bytes[6..10].try_into().unwrap()),
-      data_byte_order: ByteOrder::from_code(bytes[10]).ok_or_else(|| invalid("invalid data line byte order"))?,
-      segment_header_size_bytes: u16::from_le_bytes(bytes[11..].try_into().unwrap()),
+      struct_type: record.struct_type,
+      segment_size_bytes: record.segment_size_bytes,
+      segment_count_on_file: record.segment_count_on_file,
+      data_byte_order: ByteOrder::from_code(record.data_byte_order).ok_or_else(|| invalid("invalid data line byte order"))?,
+      segment_header_size_bytes: record.segment_header_size_bytes,
     })
   }
 
@@ -225,10 +279,22 @@ impl<L: DataLineLayout> DataLine<L> {
   ///
   /// Возвращает ошибку для свободного сегмента, неверного адреса, неверного формата или сбоя ввода-вывода.
   pub async fn read_segment<T>(&self, set: L::SegmentSet, index: SegmentIndex, read: impl FnOnce(Segment<'_>) -> T) -> io::Result<T> {
+    self.read_segment_slots(set, index, false, read).await
+  }
+
+  pub(crate) async fn read_segment_slots<T>(
+    &self,
+    set: L::SegmentSet,
+    index: SegmentIndex,
+    allow_empty: bool,
+    read: impl FnOnce(Segment<'_>) -> T,
+  ) -> io::Result<T> {
     self.ensure_ready()?;
     let position: usize = self.set_position(set)?;
     let pin: Pin = self.pin(position, index).await?;
-    pin.read(|bytes: &[u8]| Segment::decode(bytes, self.header_size()).map(read)).await
+    pin
+      .read(|bytes: &[u8]| Segment::decode(bytes, self.header_size(), allow_empty).map(read))
+      .await
   }
 
   /// Заменяет содержимое выделенного сегмента переданными кортежами и помечает его изменённым.
@@ -236,13 +302,23 @@ impl<L: DataLineLayout> DataLine<L> {
   ///
   /// Возвращает ошибку, если сегмент свободен, данные не помещаются или хотя бы один кортеж пуст.
   pub async fn write_tuples(&mut self, set: L::SegmentSet, index: SegmentIndex, tuples: &[&[u8]]) -> io::Result<()> {
+    self.write_tuple_slots(set, index, tuples, false).await
+  }
+
+  pub(crate) async fn write_tuple_slots(
+    &mut self,
+    set: L::SegmentSet,
+    index: SegmentIndex,
+    tuples: &[&[u8]],
+    allow_empty: bool,
+  ) -> io::Result<()> {
     self.recover_if_needed().await?;
     let position: usize = self.set_position(set)?;
     let header_size: usize = self.header_size();
-    segment::check_tuples(self.segment_size(), header_size, tuples)?;
+    segment::check_tuples(self.segment_size(), header_size, tuples, allow_empty)?;
     let pin: Pin = self.pin(position, index).await?;
     pin
-      .read(|bytes: &[u8]| Segment::decode(bytes, header_size).map(|_: Segment<'_>| ()))
+      .read(|bytes: &[u8]| Segment::decode(bytes, header_size, allow_empty).map(|_: Segment<'_>| ()))
       .await?;
     pin
       .modify(|bytes: &mut [u8]| segment::write_tuples(bytes, header_size, tuples))
@@ -352,7 +428,7 @@ impl<L: DataLineLayout> DataLine<L> {
         for (position, &set) in L::SEGMENT_SETS.iter().enumerate() {
           let mut bytes: [u8; HEAD_BYTES] = [0; HEAD_BYTES];
           file.read_exact_at(head_offset(position), &mut bytes)?;
-          let head: Option<SegmentIndex> = decode_index(u64::from_le_bytes(bytes));
+          let head: Option<SegmentIndex> = decode_index(u64::from_le(bytemuck::cast(bytes)));
           let state: SetState = free_list::scan(file_system.as_ref(), &directory, &L::file_prefix(id, set), meta, head)?;
           if state.head != head {
             write_head(file, position, state.head)?;
@@ -462,7 +538,7 @@ fn write_head(file: &dyn StorageFile, position: usize, head: Option<SegmentIndex
 }
 
 fn write_head_bytes(file: &dyn StorageFile, position: usize, head: Option<SegmentIndex>) -> io::Result<()> {
-  file.write_all_at(head_offset(position), &encode_index(head).to_le_bytes())
+  file.write_all_at(head_offset(position), bytemuck::bytes_of(&encode_index(head).to_le()))
 }
 
 fn validate_layout<L: DataLineLayout>(id: u32) -> io::Result<()> {

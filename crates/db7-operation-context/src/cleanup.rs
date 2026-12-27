@@ -99,48 +99,47 @@ async fn clean_tables(state: &mut DatabaseState, overlapping: bool) -> io::Resul
   for table in state.tables.values_mut() {
     for index in 0..table.segment_count()? {
       let segment: SegmentIndex = SegmentIndex(index);
-      for (tuple_index, original) in table.headers(segment).await?.into_iter().enumerate() {
+      for (tuple_index, slot) in table.headers(segment).await?.into_iter().enumerate() {
+        let Some(original): Option<RowVersionHeader> = slot else {
+          continue;
+        };
+        let address: RowVersionRef = RowVersionRef {
+          table_id: table.id(),
+          segment,
+          tuple_index,
+        };
         let mut header: RowVersionHeader = original;
-        if let Some(creator) = TransactionShortId::new(header.created_by_transaction_id)
-          && !header.created_by_transaction_id_frozen
-          && chain_needs_retirement(&state.transactions, creator, overlapping).await?
-        {
+        let mut row_blocked: bool = false;
+        let creator: TransactionShortId = header.created_by_transaction_id;
+        if !header.flags.created_by_transaction_id_frozen() && chain_needs_retirement(&state.transactions, creator, overlapping).await? {
           let result: Outcome = visibility::outcome(&state.transactions, creator).await?;
           match result.state {
             TransactionState::Aborted => {
-              header.created_by_transaction_id = 1;
-              header.invalidated_by_transaction_id = 0;
+              table.remove_version(address).await?;
+              continue;
             }
             TransactionState::Committed if visible_to_all(&state.transactions, state.snapshots.values(), creator).await? => {
-              header.created_by_transaction_id = 2;
-              header.created_by_transaction_id_frozen = true;
+              header.flags.set_created_by_transaction_id_frozen(true);
             }
-            _ => blocked = true,
+            _ => row_blocked = true,
           }
         }
-        if let Some(deleter) = TransactionShortId::new(header.invalidated_by_transaction_id)
+        if let Some(deleter) = header.invalidated_by_transaction_id
           && chain_needs_retirement(&state.transactions, deleter, overlapping).await?
         {
           let result: Outcome = visibility::outcome(&state.transactions, deleter).await?;
           match result.state {
-            TransactionState::Aborted => header.invalidated_by_transaction_id = 0,
+            TransactionState::Aborted => header.invalidated_by_transaction_id = None,
             TransactionState::Committed if visible_to_all(&state.transactions, state.snapshots.values(), deleter).await? => {
-              header.invalidated_by_transaction_id = 1;
+              table.remove_version(address).await?;
+              continue;
             }
-            _ => blocked = true,
+            _ => row_blocked = true,
           }
         }
+        blocked |= row_blocked;
         if header != original {
-          table
-            .write_header(
-              RowVersionRef {
-                table_id: table.id(),
-                segment,
-                tuple_index,
-              },
-              header,
-            )
-            .await?;
+          table.write_header(address, header).await?;
         }
       }
     }

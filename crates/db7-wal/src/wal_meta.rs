@@ -9,23 +9,93 @@ use db7_fs::StorageFile;
 
 use crate::{WalMeta, WalOptions, WalRecordRef, aa_wal::invalid};
 
-const SLOT_BYTES: usize = 50;
+const SLOT_BYTES: usize = size_of::<WalMetaRecord>();
+const _: () = assert!(SLOT_BYTES == 50);
 const SLOT_STRIDE: u64 = 4096;
-const DATA_BYTES: usize = SLOT_BYTES - 4;
+#[cfg(test)]
+const DATA_BYTES: usize = size_of::<WalMetaPayload>();
+
+/// Поля метаданных журнала, покрываемые контрольной суммой.
+#[repr(C, packed)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[rustfmt::skip]
+struct WalMetaPayload {
+
+  /// Сигнатура и версия формата.
+  header: [u8; 5],
+
+  /// Код порядка байтов.
+  byte_order: u8,
+
+  /// Размер сегмента.
+  segment_size: u32,
+
+  /// Число сегментов на файл.
+  segments_per_file: u32,
+
+  /// Позиция начала повтора.
+  redo: WalRecordRef,
+
+  /// Подтверждённая граница.
+  durable_end: WalRecordRef,
+
+  /// Номер поколения.
+  generation: u64,
+}
+
+/// Двоичная копия метаданных журнала.
+#[repr(C, packed)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[rustfmt::skip]
+struct WalMetaRecord {
+
+  /// Содержимое копии.
+  payload: WalMetaPayload,
+
+  /// CRC содержимого.
+  checksum: u32,
+}
+
+impl WalMetaPayload {
+  fn convert(self, order: ByteOrder) -> Self {
+    let Self {
+      header,
+      byte_order,
+      segment_size,
+      segments_per_file,
+      redo,
+      durable_end,
+      generation,
+    }: Self = self;
+    Self {
+      header,
+      byte_order,
+      segment_size: order.convert_u32(segment_size),
+      segments_per_file: order.convert_u32(segments_per_file),
+      redo: redo.convert(order),
+      durable_end: durable_end.convert(order),
+      generation: order.convert_u64(generation),
+    }
+  }
+}
 
 pub(crate) fn store(file: &dyn StorageFile, meta: WalMeta) -> io::Result<()> {
-  let mut bytes: [u8; SLOT_BYTES] = [0; SLOT_BYTES];
-  bytes[..5].copy_from_slice(b"DB7W\x01");
-  bytes[5] = meta.options.byte_order as u8;
   let order: ByteOrder = meta.options.byte_order;
-  order.put(&mut bytes[6..10], meta.options.segment_size_bytes.into());
-  order.put(&mut bytes[10..14], meta.options.segment_count_on_file.into());
-  put_ref(&mut bytes[14..26], order, meta.redo);
-  put_ref(&mut bytes[26..38], order, meta.durable_end);
-  order.put(&mut bytes[38..46], meta.generation);
-  let checksum: u32 = crc32(&bytes[..DATA_BYTES]);
-  order.put(&mut bytes[DATA_BYTES..], checksum.into());
-  file.write_all_at(meta.generation % 2 * SLOT_STRIDE, &bytes)?;
+  let payload: WalMetaPayload = WalMetaPayload {
+    header: *b"DB7W\x01",
+    byte_order: order as u8,
+    segment_size: meta.options.segment_size_bytes,
+    segments_per_file: meta.options.segment_count_on_file,
+    redo: meta.redo,
+    durable_end: meta.durable_end,
+    generation: meta.generation,
+  }
+  .convert(order);
+  let record: WalMetaRecord = WalMetaRecord {
+    payload,
+    checksum: order.convert_u32(crc32(bytemuck::bytes_of(&payload))),
+  };
+  file.write_all_at(meta.generation % 2 * SLOT_STRIDE, bytemuck::bytes_of(&record))?;
   file.sync_all()
 }
 
@@ -46,24 +116,27 @@ fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<WalMeta>> {
     Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
     Err(error) => return Err(error),
   }
-  if &bytes[..5] != b"DB7W\x01" {
+  let record: WalMetaRecord = bytemuck::pod_read_unaligned(&bytes);
+  let raw: WalMetaPayload = record.payload;
+  if raw.header != *b"DB7W\x01" {
     return Ok(None);
   }
-  let Some(order): Option<ByteOrder> = ByteOrder::from_code(bytes[5]) else {
+  let Some(order): Option<ByteOrder> = ByteOrder::from_code(raw.byte_order) else {
     return Ok(None);
   };
-  if order.read(&bytes[DATA_BYTES..]) != u64::from(crc32(&bytes[..DATA_BYTES])) {
+  if order.convert_u32(record.checksum) != crc32(bytemuck::bytes_of(&raw)) {
     return Ok(None);
   }
+  let payload: WalMetaPayload = raw.convert(order);
   let meta: WalMeta = WalMeta {
     options: WalOptions {
       byte_order: order,
-      segment_size_bytes: order.read(&bytes[6..10]) as u32,
-      segment_count_on_file: order.read(&bytes[10..14]) as u32,
+      segment_size_bytes: payload.segment_size,
+      segment_count_on_file: payload.segments_per_file,
     },
-    redo: read_ref(&bytes[14..26], order),
-    durable_end: read_ref(&bytes[26..38], order),
-    generation: order.read(&bytes[38..46]),
+    redo: payload.redo,
+    durable_end: payload.durable_end,
+    generation: payload.generation,
   };
   let size: u32 = meta.options.segment_size_bytes;
   if meta.generation % 2 != slot
@@ -74,18 +147,6 @@ fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<WalMeta>> {
     return Ok(None);
   }
   Ok(Some(meta))
-}
-
-fn put_ref(bytes: &mut [u8], order: ByteOrder, position: WalRecordRef) {
-  order.put(&mut bytes[..8], position.segment_index);
-  order.put(&mut bytes[8..], position.offset_in_segment.into());
-}
-
-fn read_ref(bytes: &[u8], order: ByteOrder) -> WalRecordRef {
-  WalRecordRef {
-    segment_index: order.read(&bytes[..8]),
-    offset_in_segment: order.read(&bytes[8..]) as u32,
-  }
 }
 
 #[cfg(test)]

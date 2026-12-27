@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bytemuck.workspace = true
 db7-common = { path = "../db7-common" }
 db7-database = { path = "../db7-database" }
 blocking = "1"

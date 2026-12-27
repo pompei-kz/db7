@@ -9,7 +9,62 @@ use db7_fs::StorageFile;
 
 const ORDER: ByteOrder = ByteOrder::LittleEndian;
 const STRIDE: u64 = 4096;
-const SLOT_BYTES: usize = 25;
+const SLOT_BYTES: usize = size_of::<CursorRecord>();
+const _: () = assert!(SLOT_BYTES == 25);
+
+/// Поля копии курсора, покрываемые контрольной суммой.
+#[repr(C, packed)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[rustfmt::skip]
+struct CursorPayload {
+
+  /// Сигнатура копии.
+  magic: [u8; 4],
+
+  /// Номер поколения.
+  generation: u64,
+
+  /// Эпоха выдачи.
+  epoch: u32,
+
+  /// Последний выданный ID.
+  last: u32,
+
+  /// Код переходного режима.
+  overlapping: u8,
+}
+
+/// Полная запись курсора.
+#[repr(C, packed)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[rustfmt::skip]
+struct CursorRecord {
+
+  /// Данные курсора.
+  payload: CursorPayload,
+
+  /// CRC данных в файловом порядке.
+  checksum: u32,
+}
+
+impl CursorPayload {
+  fn convert(self) -> Self {
+    let Self {
+      magic,
+      generation,
+      epoch,
+      last,
+      overlapping,
+    }: Self = self;
+    Self {
+      magic,
+      generation: ORDER.convert_u64(generation),
+      epoch: ORDER.convert_u32(epoch),
+      last: ORDER.convert_u32(last),
+      overlapping,
+    }
+  }
+}
 
 /// Состояние выдачи коротких идентификаторов транзакций.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,18 +95,20 @@ impl TransactionCursor {
         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => continue,
         Err(error) => return Err(error),
       }
-      if &bytes[..4] != b"DB7E" || ORDER.read(&bytes[21..]) != u64::from(crc32(&bytes[..21])) {
+      let record: CursorRecord = bytemuck::pod_read_unaligned(&bytes);
+      let raw: CursorPayload = record.payload;
+      if raw.magic != *b"DB7E" || ORDER.convert_u32(record.checksum) != crc32(bytemuck::bytes_of(&raw)) {
         continue;
       }
+      let data: CursorPayload = raw.convert();
       let cursor: Self = Self {
-        generation: ORDER.read(&bytes[4..12]),
-        epoch: ORDER.read(&bytes[12..16]) as u32,
-        last: ORDER.read(&bytes[16..20]) as u32,
-        overlapping: bytes[20] == 1,
+        generation: data.generation,
+        epoch: data.epoch,
+        last: data.last,
+        overlapping: data.overlapping == 1,
       };
       if cursor.generation % 2 != index
-        || bytes[20] > 1
-        || cursor.last == 1
+        || data.overlapping > 1
         || (cursor.overlapping && (cursor.epoch == 0 || u64::from(cursor.last) * 10 >= 3 * (1u64 << 32)))
       {
         continue;
@@ -65,15 +122,23 @@ impl TransactionCursor {
 
   /// Публикует и синхронизирует выбранное поколение курсора.
   pub fn store(self, file: &dyn StorageFile) -> io::Result<()> {
-    let mut bytes: [u8; SLOT_BYTES] = [0; SLOT_BYTES];
-    bytes[..4].copy_from_slice(b"DB7E");
-    ORDER.put(&mut bytes[4..12], self.generation);
-    ORDER.put(&mut bytes[12..16], self.epoch.into());
-    ORDER.put(&mut bytes[16..20], self.last.into());
-    bytes[20] = u8::from(self.overlapping);
-    let checksum: u32 = crc32(&bytes[..21]);
-    ORDER.put(&mut bytes[21..], checksum.into());
-    file.write_all_at((1 + self.generation % 2) * STRIDE, &bytes)?;
+    let payload: CursorPayload = CursorPayload {
+      magic: *b"DB7E",
+      generation: self.generation,
+      epoch: self.epoch,
+      last: self.last,
+      overlapping: u8::from(self.overlapping),
+    }
+    .convert();
+    let record: CursorRecord = CursorRecord {
+      payload,
+      checksum: ORDER.convert_u32(crc32(bytemuck::bytes_of(&payload))),
+    };
+    file.write_all_at((1 + self.generation % 2) * STRIDE, bytemuck::bytes_of(&record))?;
     file.sync_all()
   }
 }
+
+#[cfg(test)]
+#[path = "transaction_cursor_aatst.rs"]
+mod tests;

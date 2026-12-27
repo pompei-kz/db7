@@ -42,7 +42,7 @@ impl FileSystem for FailingFileSystem {
 
   fn open(&self, path: &Path, mode: FileMode) -> io::Result<Box<dyn StorageFile>> {
     if matches!(mode, FileMode::Write)
-      && path.ends_with("tr.parent.3")
+      && path.ends_with("tr.parent.2")
       && self.fault.compare_exchange(1, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok()
     {
       return Err(io::Error::other("simulated transaction parent write failure"));

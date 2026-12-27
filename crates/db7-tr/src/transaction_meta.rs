@@ -10,7 +10,67 @@ use db7_fs::StorageFile;
 use crate::{TransactionOptions, TransactionShortId};
 
 const SLOT_STRIDE: u64 = 4096;
-const SLOT_BYTES: usize = 33;
+const SLOT_BYTES: usize = size_of::<MetaRecord>();
+const _: () = assert!(SLOT_BYTES == 33);
+
+/// Поля метаданных транзакций, покрываемые контрольной суммой.
+#[repr(C, packed)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[rustfmt::skip]
+struct MetaPayload {
+
+  /// Сигнатура и версия.
+  header: [u8; 5],
+
+  /// Размер сегмента.
+  segment_size_bytes: u32,
+
+  /// Число сегментов на файл.
+  segment_count_in_file: u32,
+
+  /// Сохранённая эпоха.
+  epoch: u32,
+
+  /// Последний короткий ID или ноль.
+  last: u32,
+
+  /// Номер поколения.
+  generation: u64,
+}
+
+/// Полная двоичная копия метаданных.
+#[repr(C, packed)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[rustfmt::skip]
+struct MetaRecord {
+
+  /// Содержимое копии.
+  payload: MetaPayload,
+
+  /// CRC полей копии.
+  checksum: u32,
+}
+
+impl MetaPayload {
+  fn convert(self) -> Self {
+    let Self {
+      header,
+      segment_size_bytes,
+      segment_count_in_file,
+      epoch,
+      last,
+      generation,
+    }: Self = self;
+    Self {
+      header,
+      segment_size_bytes: ORDER.convert_u32(segment_size_bytes),
+      segment_count_in_file: ORDER.convert_u32(segment_count_in_file),
+      epoch: ORDER.convert_u32(epoch),
+      last: ORDER.convert_u32(last),
+      generation: ORDER.convert_u64(generation),
+    }
+  }
+}
 const HEADER: &[u8; 5] = b"DB7T\x01";
 const ORDER: ByteOrder = ByteOrder::LittleEndian;
 
@@ -33,17 +93,20 @@ pub(crate) struct TransactionMeta {
 }
 
 pub(crate) fn store(file: &dyn StorageFile, meta: TransactionMeta) -> io::Result<()> {
-  let mut bytes: [u8; SLOT_BYTES] = [0; SLOT_BYTES];
-  bytes[..5].copy_from_slice(HEADER);
-  ORDER.put(&mut bytes[5..9], meta.options.segment_size_bytes.into());
-  ORDER.put(&mut bytes[9..13], meta.options.segment_count_in_file.into());
-  ORDER.put(&mut bytes[13..17], meta.epoch.into());
-  ORDER.put(&mut bytes[17..21], meta.last.map_or(0, TransactionShortId::get).into());
-  ORDER.put(&mut bytes[21..29], meta.generation);
-  let checksum: u32 = crc32(&bytes[..29]);
-  ORDER.put(&mut bytes[29..], checksum.into());
-
-  file.write_all_at(meta.generation % 2 * SLOT_STRIDE, &bytes)?;
+  let payload: MetaPayload = MetaPayload {
+    header: *HEADER,
+    segment_size_bytes: meta.options.segment_size_bytes,
+    segment_count_in_file: meta.options.segment_count_in_file,
+    epoch: meta.epoch,
+    last: meta.last.map_or(0, TransactionShortId::get),
+    generation: meta.generation,
+  }
+  .convert();
+  let record: MetaRecord = MetaRecord {
+    payload,
+    checksum: ORDER.convert_u32(crc32(bytemuck::bytes_of(&payload))),
+  };
+  file.write_all_at(meta.generation % 2 * SLOT_STRIDE, bytemuck::bytes_of(&record))?;
   file.sync_all()
 }
 
@@ -64,23 +127,24 @@ fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<Transaction
     Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
     Err(error) => return Err(error),
   }
-  let generation: u64 = ORDER.read(&bytes[21..29]);
-  let last: u32 = ORDER.read(&bytes[17..21]) as u32;
-  if &bytes[..5] != HEADER || generation % 2 != slot || last == 1 || ORDER.read(&bytes[29..]) != u64::from(crc32(&bytes[..29])) {
+  let record: MetaRecord = bytemuck::pod_read_unaligned(&bytes);
+  let raw: MetaPayload = record.payload;
+  let data: MetaPayload = raw.convert();
+  if &data.header != HEADER || data.generation % 2 != slot || ORDER.convert_u32(record.checksum) != crc32(bytemuck::bytes_of(&raw)) {
     return Ok(None);
   }
   let options: TransactionOptions = TransactionOptions {
-    segment_size_bytes: ORDER.read(&bytes[5..9]) as u32,
-    segment_count_in_file: ORDER.read(&bytes[9..13]) as u32,
+    segment_size_bytes: data.segment_size_bytes,
+    segment_count_in_file: data.segment_count_in_file,
   };
   if options.validate(usize::MAX).is_err() {
     return Ok(None);
   }
   Ok(Some(TransactionMeta {
     options,
-    epoch: ORDER.read(&bytes[13..17]) as u32,
-    last: TransactionShortId::new(last),
-    generation,
+    epoch: data.epoch,
+    last: TransactionShortId::new(data.last),
+    generation: data.generation,
   }))
 }
 

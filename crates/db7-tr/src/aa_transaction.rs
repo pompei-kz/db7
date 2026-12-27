@@ -4,8 +4,8 @@
 
 use std::{cmp::Ordering, io, num::NonZeroU32};
 
-/// Короткий идентификатор транзакции, допустимый в диапазоне 2..=u32::MAX.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// Короткий идентификатор транзакции, допустимый в диапазоне 1..=u32::MAX.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, bytemuck::NoUninit, bytemuck::CheckedBitPattern)]
 #[repr(transparent)]
 #[rustfmt::skip]
 pub struct TransactionShortId(
@@ -14,11 +14,11 @@ pub struct TransactionShortId(
 );
 
 impl TransactionShortId {
-  /// Создаёт короткий идентификатор. Значения 0 и 1 зарезервированы.
+  /// Создаёт короткий идентификатор. Ноль зарезервирован.
   pub const fn new(value: u32) -> Option<Self> {
     match NonZeroU32::new(value) {
-      Some(value) if value.get() >= 2 => Some(Self(value)),
-      _ => None,
+      Some(value) => Some(Self(value)),
+      None => None,
     }
   }
 
@@ -27,6 +27,13 @@ impl TransactionShortId {
     self.0.get()
   }
 }
+
+// SAFETY: Option сохраняет гарантированную раскладку NonZeroU32 благодаря repr(transparent).
+// Нулевой шаблон обозначает None.
+unsafe impl bytemuck::ZeroableInOption for TransactionShortId {}
+
+// SAFETY: Все остальные шаблоны Option<NonZeroU32> обозначают допустимые короткие ID.
+unsafe impl bytemuck::PodInOption for TransactionShortId {}
 
 const RANGE: u64 = 1 << 32;
 

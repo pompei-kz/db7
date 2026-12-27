@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bytemuck.workspace = true
+bitfield-struct.workspace = true
 db7-common = { path = "../db7-common" }
 async-lock = "3"
 blocking = "1"

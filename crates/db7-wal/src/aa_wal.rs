@@ -6,7 +6,9 @@ use std::io;
 
 use db7_common::ByteOrder;
 
-pub(crate) const HEADER_BYTES: usize = 6;
+pub(crate) const HEADER_BYTES: usize = size_of::<WalRecordHeader>();
+const _: () = assert!(HEADER_BYTES == 6);
+const _: () = assert!(size_of::<WalRecordRef>() == 12);
 
 /// Параметры создаваемого журнала. После создания журнала они фиксированы.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +45,8 @@ impl WalOptions {
 }
 
 /// Ссылка WALRR на начало записи либо на позицию следующей записи в конце журнала.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C, packed)]
 #[rustfmt::skip]
 pub struct WalRecordRef {
 
@@ -55,6 +58,17 @@ pub struct WalRecordRef {
 }
 
 impl WalRecordRef {
+  pub(crate) fn convert(self, order: ByteOrder) -> Self {
+    let Self {
+      segment_index,
+      offset_in_segment,
+    }: Self = self;
+    Self {
+      segment_index: order.convert_u64(segment_index),
+      offset_in_segment: order.convert_u32(offset_in_segment),
+    }
+  }
+
   pub(crate) fn advance(self, count: usize, size: u32) -> io::Result<Self> {
     let offset: u64 = u64::from(self.offset_in_segment) + count as u64;
     let size: u64 = u64::from(size);
@@ -96,6 +110,8 @@ pub enum WalRecord {
 }
 
 /// Заголовок записи предварительного журнала.
+#[repr(C, packed)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
 pub(crate) struct WalRecordHeader {
 
@@ -107,16 +123,21 @@ pub(crate) struct WalRecordHeader {
 }
 
 impl WalRecordHeader {
+  fn convert(self, order: ByteOrder) -> Self {
+    let Self { length_bytes, record_type }: Self = self;
+    Self {
+      length_bytes: order.convert_u32(length_bytes),
+      record_type: order.convert_u16(record_type),
+    }
+  }
+
   pub(crate) fn encode(&self, order: ByteOrder) -> [u8; HEADER_BYTES] {
-    let mut bytes: [u8; HEADER_BYTES] = [0; HEADER_BYTES];
-    order.put(&mut bytes[..4], self.length_bytes.into());
-    order.put(&mut bytes[4..], self.record_type.into());
-    bytes
+    bytemuck::cast(self.convert(order))
   }
 
   pub(crate) fn decode(bytes: [u8; HEADER_BYTES], order: ByteOrder, size: u32) -> io::Result<Self> {
-    let length_bytes: u32 = order.read(&bytes[..4]) as u32;
-    let record_type: u16 = order.read(&bytes[4..]) as u16;
+    let encoded: Self = bytemuck::cast(bytes);
+    let Self { length_bytes, record_type }: Self = encoded.convert(order);
     if !(HEADER_BYTES as u32..=size).contains(&length_bytes) {
       return Err(invalid("invalid WAL record length"));
     }

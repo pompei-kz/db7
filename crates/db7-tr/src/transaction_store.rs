@@ -4,7 +4,6 @@
 
 use std::{io, path::PathBuf, sync::Arc};
 
-use db7_common::ByteOrder;
 use db7_database::{Database, TransactionCursor};
 use db7_fs::{FileMode, FileSystem, StorageFile};
 use db7_segment_cache_mirror::{Pin, SegmentCacheMirror, SegmentKey};
@@ -13,6 +12,49 @@ use crate::{
   TransactionFullId, TransactionOptions, TransactionShortId, TransactionState,
   transaction_meta::{self, TransactionMeta},
 };
+
+/// Четыре двухбитных состояния в одном байте сегмента.
+#[bitfield_struct::bitfield(u8)]
+#[derive(bytemuck::Pod, bytemuck::Zeroable)]
+#[rustfmt::skip]
+struct TransactionStateByte {
+
+  /// Первая пара битов.
+  #[bits(2)]
+  first: u8,
+
+  /// Вторая пара битов.
+  #[bits(2)]
+  second: u8,
+
+  /// Третья пара битов.
+  #[bits(2)]
+  third: u8,
+
+  /// Четвёртая пара битов.
+  #[bits(2)]
+  fourth: u8,
+}
+
+impl TransactionStateByte {
+  fn state(self, index: u32) -> TransactionState {
+    TransactionState::from_bits(match index {
+      0 => self.first(),
+      1 => self.second(),
+      2 => self.third(),
+      _ => self.fourth(),
+    })
+  }
+
+  fn with_state(self, index: u32, state: TransactionState) -> Self {
+    match index {
+      0 => self.with_first(state as u8),
+      1 => self.with_second(state as u8),
+      2 => self.with_third(state as u8),
+      _ => self.with_fourth(state as u8),
+    }
+  }
+}
 
 /// Монопольно открытое хранилище состояний и родительских ссылок.
 #[rustfmt::skip]
@@ -178,7 +220,7 @@ impl TransactionStore {
     self
       .meta
       .last
-      .map_or(1, TransactionShortId::get)
+      .map_or(0, TransactionShortId::get)
       .checked_add(1)
       .and_then(TransactionShortId::new)
   }
@@ -223,10 +265,10 @@ impl TransactionStore {
     let next: u32 = self
       .meta
       .last
-      .map_or(1, TransactionShortId::get)
+      .map_or(0, TransactionShortId::get)
       .checked_add(1)
       .ok_or_else(|| io::Error::other("transaction ID epoch exhausted"))?;
-    let short_id: TransactionShortId = TransactionShortId::new(next).expect("next transaction ID starts at 2");
+    let short_id: TransactionShortId = TransactionShortId::new(next).expect("next transaction ID starts at 1");
     if self.overlapping && !short_id.is_low() {
       return Err(input("previous epoch must be retired before issuing middle-zone IDs"));
     }
@@ -242,7 +284,7 @@ impl TransactionStore {
     self.ensure_segment(&parent_key, "parent").await?;
     let pin: Pin = self.pin(&parent_key).await?;
     pin
-      .modify(|bytes: &mut [u8]| ByteOrder::LittleEndian.put(&mut bytes[parent_offset..parent_offset + 4], parent_value.into()))
+      .modify(|bytes: &mut [u8]| bytes[parent_offset..parent_offset + 4].copy_from_slice(bytemuck::bytes_of(&parent_value.to_le())))
       .await;
     pin.flush().await?;
 
@@ -271,9 +313,12 @@ impl TransactionStore {
   pub async fn state(&self, id: TransactionFullId) -> io::Result<TransactionState> {
     self.check_issued(id)?;
     let (key, offset): (SegmentKey, usize) = self.address("state", u64::from(id.short_id.get()) / 4)?;
-    let shift: u32 = bit_offset(id.short_id);
     let pin: Pin = self.pin(&key).await?;
-    Ok(pin.read(|bytes: &[u8]| TransactionState::from_bits(bytes[offset] >> shift)).await)
+    Ok(
+      pin
+        .read(|bytes: &[u8]| TransactionStateByte::from_bits(bytes[offset]).state(id.short_id.get() % 4))
+        .await,
+    )
   }
 
   /// Возвращает короткий идентификатор родителя. Отсутствующей ссылке соответствует `None`.
@@ -282,7 +327,7 @@ impl TransactionStore {
     let (key, offset): (SegmentKey, usize) = self.address("parent", u64::from(id.short_id.get()) * 4)?;
     let pin: Pin = self.pin(&key).await?;
     let value: u32 = pin
-      .read(|bytes: &[u8]| ByteOrder::LittleEndian.read(&bytes[offset..offset + 4]) as u32)
+      .read(|bytes: &[u8]| u32::from_le(bytemuck::pod_read_unaligned(&bytes[offset..offset + 4])))
       .await;
     if value == 0 {
       return Ok(None);
@@ -453,11 +498,12 @@ impl TransactionStore {
   }
 
   async fn write_state(&self, key: &SegmentKey, offset: usize, id: TransactionShortId, state: TransactionState) -> io::Result<()> {
-    let shift: u32 = bit_offset(id);
-    let mask: u8 = 0b11 << shift;
     let pin: Pin = self.pin(key).await?;
     pin
-      .modify(|bytes: &mut [u8]| bytes[offset] = (bytes[offset] & !mask) | ((state as u8) << shift))
+      .modify(|bytes: &mut [u8]| {
+        let current: TransactionStateByte = TransactionStateByte::from_bits(bytes[offset]);
+        bytes[offset] = current.with_state(id.get() % 4, state).into_bits();
+      })
       .await;
     pin.flush().await
   }
@@ -497,10 +543,6 @@ impl Drop for TransactionStore {
   fn drop(&mut self) {
     self.cache.discard_line(self.line);
   }
-}
-
-fn bit_offset(id: TransactionShortId) -> u32 {
-  2 * (id.get() % 4)
 }
 
 fn input(message: &'static str) -> io::Error {

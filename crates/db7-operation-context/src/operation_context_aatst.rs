@@ -148,12 +148,14 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
     schema.decode_tuple_body(order, &old_body)?,
     [ColumnValue::Int32(10), ColumnValue::Int32(-20)]
   );
-  assert_eq!(old_header.invalidated_by_transaction_id, tx.get());
+  let invalidated_by: Option<TransactionShortId> = old_header.invalidated_by_transaction_id;
+  assert_eq!(invalidated_by, Some(tx));
   assert_eq!(
     schema.decode_tuple_body(order, &new_body)?,
     [ColumnValue::Int32(10), ColumnValue::Int32(-21)]
   );
-  assert_eq!(new_header.created_by_transaction_id, tx.get());
+  let created_by: TransactionShortId = new_header.created_by_transaction_id;
+  assert_eq!(created_by, tx);
   assert_eq!(invisible, None);
   assert_eq!(
     schema.decode_tuple_body(order, &visible.expect("replacement is visible"))?,
@@ -180,6 +182,8 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
     },
   )
   .await?;
+  let aborted: TransactionShortId = transactions.begin_short(None).await?;
+  transactions.set_state_short(aborted, TransactionState::Aborted).await?;
   let creator: TransactionShortId = transactions.begin_short(None).await?;
   transactions.set_state_short(creator, TransactionState::Committed).await?;
   drop(transactions);
@@ -204,6 +208,7 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
     cache,
   )
   .await?;
+  let obsolete: RowVersionRef = table.append(aborted, b"aborted").await?;
   let address: RowVersionRef = table.append(creator, b"stable").await?;
   db.register_table(table).await?;
 
@@ -226,6 +231,7 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
 
   //
   //
+  let hidden_before_cleanup: Option<Vec<u8>> = operation.read_row(snapshot, obsolete).await?;
   let declined: io::Result<()> = db.maintain_transaction_ids(|_: &[u32]| Ok(false)).await;
   db.maintain_transaction_ids(|ids: &[u32]| Ok(ids == [75])).await?;
   let visible: Option<Vec<u8>> = operation.read_row(snapshot, address).await?;
@@ -234,6 +240,14 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   old_operation.abort_transaction().await?;
   operation.close_snapshot(snapshot).await?;
   operation.commit_transaction().await?;
+
+  operation.begin_transaction()?;
+  let new: RowVersionRef = operation.insert_row(75, b"new").await?;
+  let reused: Option<TransactionShortId> = operation.transaction_id();
+  operation.commit_transaction().await?;
+  operation.begin_transaction()?;
+  let later: SnapshotId = operation.create_snapshot().await?;
+  let hidden_after_reuse: Option<Vec<u8>> = operation.read_row(later, obsolete).await?;
 
   let state: async_lock::MutexGuard<'_, crate::manager::DatabaseState> = db.state.lock().await;
   let (header, _): (RowVersionHeader, Vec<u8>) = state.tables[&75].read(address).await?;
@@ -247,7 +261,14 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   assert!(revoked_transaction.is_err());
   assert_eq!(epoch, 1);
   assert!(overlapping);
-  assert!(header.created_by_transaction_id_frozen);
+  let frozen_creator: TransactionShortId = header.created_by_transaction_id;
+  assert!(header.flags.created_by_transaction_id_frozen());
+  assert_eq!(frozen_creator, creator);
+
+  assert_eq!(hidden_before_cleanup, None);
+  assert_eq!(hidden_after_reuse, None);
+  assert_eq!(reused, Some(aborted));
+  assert_ne!(new, obsolete);
   assert_eq!(visible.as_deref(), Some(b"stable".as_slice()));
   Ok(())
 }

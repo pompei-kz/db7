@@ -8,15 +8,16 @@ use std::{
   sync::Arc,
 };
 
+use db7_common::ByteOrder;
 use db7_fs::{FileMode, FileSystem, StorageFile};
 use db7_tr::TransactionShortId;
 
 use crate::{
   DataLine, DataLineLayout, LineOptions, PhysicalTableSegmentSet::Data, RowVersionHeader, RowVersionRef, Segment, SegmentCacheMirror,
-  SegmentIndex, aa_row_version::HEADER_BYTES,
+  SegmentIndex, aa_row_version::RowVersionHeader_SIZE_BYTES,
 };
 
-const VERSION_MARKER: &[u8] = b"DB7V\x01";
+const VERSION_MARKER: &[u8] = b"DB7V\x02";
 
 /// Набор сегментных файлов физической таблицы. Каждый набор имеет собственную нумерацию сегментов.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,13 +143,13 @@ impl PhysicalTable {
     index: SegmentIndex,
     read: impl FnOnce(Segment<'_>) -> T,
   ) -> io::Result<T> {
-    self.line.read_segment(set, index, read).await
+    self.line.read_segment_slots(set, index, self.versioned && set == Data, read).await
   }
 
   /// Заменяет содержимое выделенного сегмента готовыми байтами кортежей.
   /// Ограничения и ошибки описаны в [`DataLine::write_tuples`].
   pub async fn write_tuples(&mut self, set: PhysicalTableSegmentSet, index: SegmentIndex, tuples: &[&[u8]]) -> io::Result<()> {
-    self.line.write_tuples(set, index, tuples).await
+    self.line.write_tuple_slots(set, index, tuples, self.versioned && set == Data).await
   }
 
   /// Возвращает пустой сегмент в список свободных сегментов выбранного набора.
@@ -165,11 +166,27 @@ impl PhysicalTable {
 
   /// Читает заголовок и тело версии по её адресу.
   pub async fn read(&self, address: RowVersionRef) -> io::Result<(RowVersionHeader, Vec<u8>)> {
+    self.read_slot(address).await?.ok_or_else(|| invalid("row version slot is empty"))
+  }
+
+  /// Читает версию по адресу. Пустой слот возвращает `None`.
+  pub async fn read_slot(&self, address: RowVersionRef) -> io::Result<Option<(RowVersionHeader, Vec<u8>)>> {
     self.check_address(address)?;
+    let order: ByteOrder = self.line.metadata().data_byte_order;
     self
       .read_segment(Data, address.segment, |segment: Segment<'_>| {
-        let bytes: &[u8] = segment.tuple(address.tuple_index).ok_or_else(|| invalid("unknown row version"))?;
-        Ok((RowVersionHeader::decode(bytes)?, bytes[HEADER_BYTES..].to_vec()))
+        if address.tuple_index >= segment.tuple_count() {
+          return Err(invalid("unknown row version"));
+        }
+        segment
+          .tuple(address.tuple_index)
+          .map(|bytes: &[u8]| {
+            Ok((
+              RowVersionHeader::decode(bytes, order)?,
+              bytes[RowVersionHeader_SIZE_BYTES..].to_vec(),
+            ))
+          })
+          .transpose()
       })
       .await?
   }
@@ -178,19 +195,19 @@ impl PhysicalTable {
   pub async fn append(&mut self, creator: TransactionShortId, body: &[u8]) -> io::Result<RowVersionRef> {
     self.check_row_versions()?;
     let meta: crate::DataLineMeta = self.line.metadata();
-    let mut bytes: Vec<u8> = vec![0; HEADER_BYTES];
-    RowVersionHeader::new(creator).write(&mut bytes);
+    let mut bytes: Vec<u8> = vec![0; RowVersionHeader_SIZE_BYTES];
+    RowVersionHeader::new(creator).write(&mut bytes, meta.data_byte_order);
     bytes.extend_from_slice(body);
     let size: usize = meta.segment_size_bytes as usize;
     let header: usize = meta.segment_header_size_bytes as usize;
-    crate::segment::check_tuples(size, header, &[&bytes])?;
+    crate::segment::check_tuples(size, header, &[&bytes], false)?;
 
     let count: u64 = self.line.segment_count(Data)?;
     let mut segment: SegmentIndex = SegmentIndex(count.saturating_sub(1));
     let mut tuples: Vec<Vec<u8>> = if count == 0 { Vec::new() } else { self.tuples(segment).await? };
     tuples.push(bytes);
     let mut slices: Vec<&[u8]> = tuples.iter().map(Vec::as_slice).collect();
-    if count == 0 || crate::segment::check_tuples(size, header, &slices).is_err() {
+    if count == 0 || crate::segment::check_tuples(size, header, &slices, true).is_err() {
       segment = self.allocate_segment(Data).await?;
       slices = vec![tuples.last().expect("appended tuple").as_slice()];
     }
@@ -207,23 +224,41 @@ impl PhysicalTable {
     self.check_address(address)?;
     let mut tuples: Vec<Vec<u8>> = self.tuples(address.segment).await?;
     let tuple: &mut Vec<u8> = tuples.get_mut(address.tuple_index).ok_or_else(|| invalid("unknown row version"))?;
-    RowVersionHeader::decode(tuple)?;
-    header.write(tuple);
-    RowVersionHeader::decode(tuple)?;
+    let order: ByteOrder = self.line.metadata().data_byte_order;
+    RowVersionHeader::decode(tuple, order)?;
+    header.write(tuple, order);
+    RowVersionHeader::decode(tuple, order)?;
     let slices: Vec<&[u8]> = tuples.iter().map(Vec::as_slice).collect();
     self.write_tuples(Data, address.segment, &slices).await
   }
 
   /// Возвращает заголовки одного сегмента для очистки.
-  pub async fn headers(&self, index: SegmentIndex) -> io::Result<Vec<RowVersionHeader>> {
+  pub async fn headers(&self, index: SegmentIndex) -> io::Result<Vec<Option<RowVersionHeader>>> {
     self.check_row_versions()?;
+    let order: ByteOrder = self.line.metadata().data_byte_order;
     self
       .read_segment(Data, index, |segment: Segment<'_>| {
         (0..segment.tuple_count())
-          .map(|index: usize| RowVersionHeader::decode(segment.tuple(index).expect("validated tuple index")))
+          .map(|index: usize| {
+            segment
+              .tuple(index)
+              .map(|bytes: &[u8]| RowVersionHeader::decode(bytes, order))
+              .transpose()
+          })
           .collect()
       })
       .await?
+  }
+
+  /// Удаляет кортеж из сегмента, сохраняя индекс слота.
+  /// Вызывающий подтверждает, что версия окончательно невидима для всех снимков.
+  pub async fn remove_version(&mut self, address: RowVersionRef) -> io::Result<()> {
+    self.check_address(address)?;
+    let mut tuples: Vec<Vec<u8>> = self.tuples(address.segment).await?;
+    let tuple: &mut Vec<u8> = tuples.get_mut(address.tuple_index).ok_or_else(|| invalid("unknown row version"))?;
+    tuple.clear();
+    let slices: Vec<&[u8]> = tuples.iter().map(Vec::as_slice).collect();
+    self.write_tuples(Data, address.segment, &slices).await
   }
 
   /// Возвращает число сегментов с версиями.
@@ -251,7 +286,7 @@ impl PhysicalTable {
     self
       .read_segment(Data, segment, |page: Segment<'_>| {
         (0..page.tuple_count())
-          .map(|index: usize| page.tuple(index).expect("validated tuple index").to_vec())
+          .map(|index: usize| page.tuple(index).unwrap_or_default().to_vec())
           .collect()
       })
       .await
@@ -261,3 +296,7 @@ impl PhysicalTable {
 fn invalid(message: &'static str) -> io::Error {
   io::Error::new(io::ErrorKind::InvalidData, message)
 }
+
+#[cfg(test)]
+#[path = "data_line_physical_table_aatst.rs"]
+mod tests;

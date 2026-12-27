@@ -68,17 +68,13 @@ pub(crate) async fn visible(
   own_root: Option<TransactionShortId>,
   header: RowVersionHeader,
 ) -> io::Result<bool> {
-  if !header.created_by_transaction_id_frozen {
-    let Some(creator): Option<TransactionShortId> = TransactionShortId::new(header.created_by_transaction_id) else {
-      return Ok(false);
-    };
-    if !change_visible(store, snapshot, own_root, creator).await? {
-      return Ok(false);
-    }
+  if !header.flags.created_by_transaction_id_frozen()
+    && !change_visible(store, snapshot, own_root, header.created_by_transaction_id).await?
+  {
+    return Ok(false);
   }
   match header.invalidated_by_transaction_id {
-    0 => Ok(true),
-    1 => Ok(false),
-    id => Ok(!change_visible(store, snapshot, own_root, TransactionShortId::new(id).unwrap()).await?),
+    None => Ok(true),
+    Some(id) => Ok(!change_visible(store, snapshot, own_root, id).await?),
   }
 }

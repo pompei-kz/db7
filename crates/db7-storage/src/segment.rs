@@ -5,7 +5,8 @@
 use std::{io, ops::Range};
 
 /// Суммарная ширина полей состояния и ссылки в начале заголовка, в байтах.
-pub(crate) const HEADER_FIELDS: usize = 9;
+pub(crate) const HEADER_FIELDS: usize = size_of::<SegmentHeaderPrefix>();
+const _: () = assert!(HEADER_FIELDS == 9);
 /// Дисковое значение, обозначающее отсутствие ссылки на сегмент.
 pub(crate) const NO_SEGMENT: u64 = u64::MAX;
 
@@ -71,14 +72,61 @@ pub(crate) fn index_width(size: usize) -> usize {
   if size <= 65_536 { 2 } else { 3 }
 }
 
+/// Неизменная по длине часть заголовка сегмента.
+#[repr(C, packed)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[rustfmt::skip]
+struct SegmentHeaderPrefix {
+
+  /// Код состояния сегмента.
+  state: u8,
+
+  /// Ссылка на следующий свободный сегмент, в формате little-endian.
+  next: u64,
+}
+
+/// Трёхбайтовое число little-endian, используемое в больших сегментах.
+#[repr(transparent)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[rustfmt::skip]
+struct U24Bytes(
+
+  /// Младшие три байта.
+  [u8; 3],
+);
+
+impl U24Bytes {
+  fn new(value: usize) -> Self {
+    let word: u32 = u32::try_from(value).expect("segment offset fits in u32");
+    assert!(word <= 0xff_ffff, "segment offset fits in u24");
+    let [low, middle, high, _]: [u8; 4] = word.to_le_bytes();
+    Self([low, middle, high])
+  }
+
+  fn get(self) -> usize {
+    let [low, middle, high]: [u8; 3] = self.0;
+    let word: u32 = u32::from_le_bytes([low, middle, high, 0]);
+    word as usize
+  }
+}
+
 fn read_small(bytes: &[u8]) -> usize {
-  let mut word: [u8; 4] = [0; 4];
-  word[..bytes.len()].copy_from_slice(bytes);
-  u32::from_le_bytes(word) as usize
+  if bytes.len() == 2 {
+    usize::from(u16::from_le(bytemuck::pod_read_unaligned(bytes)))
+  } else {
+    let value: U24Bytes = bytemuck::pod_read_unaligned(bytes);
+    value.get()
+  }
 }
 
 fn write_small(bytes: &mut [u8], value: usize) {
-  bytes.copy_from_slice(&(value as u32).to_le_bytes()[..bytes.len()]);
+  if bytes.len() == 2 {
+    bytes.copy_from_slice(bytemuck::bytes_of(
+      &u16::try_from(value).expect("segment offset fits in u16").to_le(),
+    ));
+  } else {
+    bytes.copy_from_slice(bytemuck::bytes_of(&U24Bytes::new(value)));
+  }
 }
 
 impl SegmentHeader {
@@ -88,14 +136,15 @@ impl SegmentHeader {
     if bytes.len() < HEADER_FIELDS + width {
       return Err(invalid("short segment header"));
     }
-    let next: Option<SegmentIndex> = decode_index(u64::from_le_bytes(bytes[1..9].try_into().unwrap()));
+    let prefix: SegmentHeaderPrefix = bytemuck::pod_read_unaligned(&bytes[..HEADER_FIELDS]);
+    let next: Option<SegmentIndex> = decode_index(u64::from_le(prefix.next));
     let tuple_count: u32 = read_small(&bytes[bytes.len() - width..]) as u32;
-    let state: SegmentState = match (bytes[0], next, tuple_count) {
+    let state: SegmentState = match (prefix.state, next, tuple_count) {
       (0, None, _) => SegmentState::Allocated,
       (1, next, 0) => SegmentState::Free { next_free_segment: next },
       _ => return Err(invalid("invalid segment state")),
     };
-    if bytes[9..bytes.len() - width].iter().any(|&byte: &u8| byte != 0) {
+    if bytes[HEADER_FIELDS..bytes.len() - width].iter().any(|&byte: &u8| byte != 0) {
       return Err(invalid("invalid segment header reserve"));
     }
     Ok(Self { state, tuple_count })
@@ -105,14 +154,15 @@ impl SegmentHeader {
   /// Вызывающая сторона передаёт буфер полного заголовка и число кортежей, помещающееся в поле.
   pub(crate) fn write(self, bytes: &mut [u8], width: usize) {
     bytes.fill(0);
-    let next: Option<SegmentIndex> = match self.state {
-      SegmentState::Allocated => None,
-      SegmentState::Free { next_free_segment } => {
-        bytes[0] = 1;
-        next_free_segment
-      }
+    let (state, next): (u8, Option<SegmentIndex>) = match self.state {
+      SegmentState::Allocated => (0, None),
+      SegmentState::Free { next_free_segment } => (1, next_free_segment),
     };
-    bytes[1..9].copy_from_slice(&encode_index(next).to_le_bytes());
+    let prefix: SegmentHeaderPrefix = SegmentHeaderPrefix {
+      state,
+      next: encode_index(next).to_le(),
+    };
+    bytes[..HEADER_FIELDS].copy_from_slice(bytemuck::bytes_of(&prefix));
     let count_offset: usize = bytes.len() - width;
     write_small(&mut bytes[count_offset..], self.tuple_count as usize);
   }
@@ -138,7 +188,7 @@ pub struct Segment<'a> {
 impl<'a> Segment<'a> {
   /// Проверяет заголовок и смещения кортежей в полном буфере сегмента `bytes`.
   /// `header_size` задаёт размер заголовка в байтах. Свободный сегмент или повреждённая раскладка дают ошибку.
-  pub(crate) fn decode(bytes: &'a [u8], header_size: usize) -> io::Result<Self> {
+  pub(crate) fn decode(bytes: &'a [u8], header_size: usize, allow_empty: bool) -> io::Result<Self> {
     let width: usize = index_width(bytes.len());
     let header: SegmentHeader = SegmentHeader::decode(bytes.get(..header_size).ok_or_else(|| invalid("short segment"))?, width)?;
     if header.state != SegmentState::Allocated {
@@ -158,7 +208,7 @@ impl<'a> Segment<'a> {
     let mut previous: usize = 0;
     for i in 0..count {
       let offset: usize = segment.offset(i);
-      if offset <= previous || offset > bytes.len() - first_data {
+      if offset < previous || (!allow_empty && offset == previous) || offset > bytes.len() - first_data {
         return Err(invalid("invalid tuple offset"));
       }
       previous = offset;
@@ -166,15 +216,18 @@ impl<'a> Segment<'a> {
     Ok(segment)
   }
 
-  /// Возвращает число кортежей в сегменте.
+  /// Возвращает число слотов, включая пустые в версионных сегментах.
   pub fn tuple_count(&self) -> usize {
     self.count
   }
 
   /// Возвращает байты кортежа по индексу, считая с нуля.
-  /// Если индекс выходит за границы массива ссылок, возвращает `None`.
+  /// Возвращает `None` для пустого слота и индекса вне массива ссылок.
   pub fn tuple(&self, index: usize) -> Option<&'a [u8]> {
-    self.tuple_range(index).map(|range: Range<usize>| &self.bytes[range])
+    self
+      .tuple_range(index)
+      .filter(|range: &Range<usize>| !range.is_empty())
+      .map(|range: Range<usize>| &self.bytes[range])
   }
 
   /// Возвращает байты всего сегмента, включая заголовок и массив ссылок на кортежи.
@@ -196,15 +249,16 @@ impl<'a> Segment<'a> {
   }
 }
 
-/// Проверяет, что непустые кортежи `tuples` и ссылки на них помещаются в сегмент.
+/// Проверяет, что кортежи и ссылки на них помещаются в сегмент.
+/// Политика `allow_empty` разрешает оставлять пустые слоты.
 /// `size` — полный размер сегмента, `header_size` — размер его заголовка. Оба заданы в байтах.
-pub(crate) fn check_tuples(size: usize, header_size: usize, tuples: &[&[u8]]) -> io::Result<()> {
+pub(crate) fn check_tuples(size: usize, header_size: usize, tuples: &[&[u8]], allow_empty: bool) -> io::Result<()> {
   let width: usize = index_width(size);
   let available: usize = size - header_size;
   let overhead: usize = tuples.len().checked_mul(width).ok_or_else(|| bad_input("too many tuples"))?;
   let mut used: usize = overhead;
   for tuple in tuples {
-    if tuple.is_empty() {
+    if !allow_empty && tuple.is_empty() {
       return Err(bad_input("a tuple must contain at least one byte"));
     }
     used = used.checked_add(tuple.len()).ok_or_else(|| bad_input("tuples exceed segment"))?;
