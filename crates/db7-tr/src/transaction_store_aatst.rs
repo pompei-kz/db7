@@ -2,22 +2,17 @@
 //!
 //! Используют файловую систему в памяти и моделируют сбои при выдаче идентификаторов.
 
-use std::{
-  path::Path,
-  sync::atomic::{AtomicU8, Ordering},
-};
+use std::sync::atomic::Ordering;
 
 use db7_database::{Database, DatabaseFilePrefixes};
 use db7_fs::MemoryFileSystem;
 
 use super::*;
 
-fn test_options() -> TransactionOptions {
-  TransactionOptions {
-    segment_size_bytes: 4,
-    segment_count_in_file: 1,
-  }
-}
+#[path = "transaction_store_for_tests.rs"]
+mod support;
+
+use support::{FailingFileSystem, test_options};
 
 /// Проверяет раскладку состояний и родителей через границы байтов и файлов при бюджете в один сегмент.
 #[tokio::test]
@@ -131,43 +126,6 @@ async fn requires_reuse_barrier_and_preserves_epoch_after_reopen() -> io::Result
   assert_eq!(fs.read(fs.directory().join("tr.parent.4294967295"))?, [0; 4]);
   assert_eq!(fs.read(fs.directory().join("tr.state.268435455"))?, [0; 4]);
   Ok(())
-}
-
-/// Файловая система с одноразовым отказом выделения файла или синхронизации перед публикацией.
-#[derive(Default)]
-struct FailingFileSystem {
-  /// Файлы тестовой БД.
-  inner: MemoryFileSystem,
-
-  /// Точка отказа. Код 1 относится к файлу родителя, код 2 — к синхронизации каталога.
-  fault: AtomicU8,
-}
-
-impl FileSystem for FailingFileSystem {
-  fn canonicalize_directory(&self, path: &Path) -> io::Result<PathBuf> {
-    self.inner.canonicalize_directory(path)
-  }
-
-  fn read_dir_names(&self, directory: &Path) -> io::Result<Vec<std::ffi::OsString>> {
-    self.inner.read_dir_names(directory)
-  }
-
-  fn open(&self, path: &Path, mode: FileMode) -> io::Result<Box<dyn StorageFile>> {
-    if matches!(mode, FileMode::Write)
-      && path.ends_with("tr.parent.3")
-      && self.fault.compare_exchange(1, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok()
-    {
-      return Err(io::Error::other("simulated transaction parent write failure"));
-    }
-    self.inner.open(path, mode)
-  }
-
-  fn sync_directory(&self, directory: &Path) -> io::Result<()> {
-    if self.fault.compare_exchange(2, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
-      return Err(io::Error::other("simulated failure before publishing the transaction ID"));
-    }
-    self.inner.sync_directory(directory)
-  }
 }
 
 /// Проверяет, что сбой записи сегмента или сбой перед публикацией оставляет неподтверждённый ID доступным для повторной выдачи.

@@ -7,13 +7,10 @@ use db7_fs::MemoryFileSystem;
 use std::time::Duration;
 use tokio::time::timeout;
 
-fn key(offset: u64) -> SegmentKey {
-  SegmentKey {
-    line: 0,
-    path: PathBuf::from("segments"),
-    offset,
-  }
-}
+#[path = "segment_cache_mirror_for_tests.rs"]
+mod support;
+
+use support::key;
 
 /// Проверяет, что одновременные запросы используют один слот, а загрузка другого сегмента ждёт освобождения памяти.
 #[tokio::test]

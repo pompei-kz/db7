@@ -8,8 +8,14 @@ use db7_fs::{FileMode, FileSystem, MemoryFileSystem, StorageFile};
 use db7_segment_cache_mirror::SegmentCacheMirror;
 use db7_storage::{LineOptions, PhysicalTable, RowVersionHeader, SegmentIndex};
 use db7_tr::{TransactionOptions, TransactionShortId, TransactionState, TransactionStore};
+use db7_wal::{Wal, WalOptions};
 
 use crate::{OperationContextGuard, OperationContextHandle, OperationContextManager, OperationDatabase, RowVersionRef, SnapshotId};
+
+#[path = "operation_context_for_tests.rs"]
+mod support;
+
+use support::{int_pair, two_int_columns};
 
 /// Проверяет снимок, замену строки новой версией, долговечность фиксации и видимость при переоткрытии.
 #[tokio::test]
@@ -17,10 +23,26 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let root: &std::path::Path = fs.directory();
   let table_id: u32 = 75;
+  let original: RowVersionRef = RowVersionRef {
+    table_id,
+    segment: SegmentIndex(0),
+    tuple: 0,
+  };
 
-  // Подготовка 1. Записываем исходную таблицу и зафиксированную строку в файловую систему ОЗУ.
+  let second: RowVersionRef = RowVersionRef { tuple: 1, ..original };
+
+  // Подготовка 1. Создаём WAL, структуру таблицы и две исходные строки в файловой системе ОЗУ.
   {
     let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 1024, fs.clone())?);
+    let _wal: Wal = Wal::create_for_database(
+      WalOptions {
+        segment_size_bytes: 1024,
+        ..WalOptions::default()
+      },
+      cache.clone(),
+    )
+    .await?;
+
     let mut transactions: TransactionStore = TransactionStore::create(
       cache.clone(),
       TransactionOptions {
@@ -40,23 +62,23 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
     )
     .await?;
 
+    fs.write(table.structure_path(), two_int_columns())?;
+
     let creator: TransactionShortId = transactions.begin_short(None).await?;
-    table.append(creator, b"old").await?;
+    table.append(creator, &int_pair(10, -20)).await?;
+    table.append(creator, &int_pair(30, 40)).await?;
     table.flush().await?;
     transactions.set_state_short(creator, TransactionState::Committed).await?;
   }
 
   // Подготовка 2. Открываем подготовленные файлы через новое зеркало и создаём операционную.
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 1024, fs.clone())?);
+  let mut wal: Wal = Wal::open_for_database(cache.clone()).await?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
   let table: PhysicalTable = PhysicalTable::open(root, table_id, cache).await?;
+  let schema: Vec<u8> = fs.read(table.structure_path())?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
   db.register_table(table).await?;
-  let original: RowVersionRef = RowVersionRef {
-    table_id,
-    segment: SegmentIndex(0),
-    tuple: 0,
-  };
 
   let manager: OperationContextManager = OperationContextManager::default();
   let context: OperationContextHandle = manager.create(db.clone());
@@ -67,13 +89,15 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   operation.begin_transaction()?;
   let snapshot: SnapshotId = operation.create_snapshot().await?;
   let original_body: Option<Vec<u8>> = operation.read_row(snapshot, original).await?;
+  let second_body: Option<Vec<u8>> = operation.read_row(snapshot, second).await?;
   let lazy: Option<TransactionShortId> = operation.transaction_id();
 
-  let replacement: RowVersionRef = operation.update_row(snapshot, original, b"new").await?;
+  let replacement: RowVersionRef = operation.update_row(snapshot, original, &int_pair(10, -21)).await?;
   let tx: TransactionShortId = operation.transaction_id().expect("update allocates an ID");
   operation.close_snapshot(snapshot).await?;
   operation.commit_transaction().await?;
-  db.flush().await?;
+  wal.checkpoint(async || Ok(())).await?;
+  drop(wal);
   let context_id: u64 = operation.id();
   drop(operation);
   manager.close(context_id).await?;
@@ -94,23 +118,27 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   let snapshot: SnapshotId = operation.create_snapshot().await?;
   let invisible: Option<Vec<u8>> = operation.read_row(snapshot, original).await?;
   let visible: Option<Vec<u8>> = operation.read_row(snapshot, replacement).await?;
+  let unchanged: Option<Vec<u8>> = operation.read_row(snapshot, second).await?;
   let reopened_id: u64 = operation.id();
   drop(operation);
   manager.close(reopened_id).await?;
   //
   //
 
-  assert_eq!(original_body.as_deref(), Some(b"old".as_slice()));
+  assert_eq!(schema, two_int_columns());
+  assert_eq!(original_body.as_deref(), Some(int_pair(10, -20).as_slice()));
+  assert_eq!(second_body.as_deref(), Some(int_pair(30, 40).as_slice()));
   assert_eq!(lazy, None);
   assert_ne!(original, replacement);
   assert_eq!(committed, TransactionState::Committed);
 
-  assert_eq!(old_body, b"old");
+  assert_eq!(old_body, int_pair(10, -20));
   assert_eq!(old_header.invalidated_by_transaction_id, tx.get());
-  assert_eq!(new_body, b"new");
+  assert_eq!(new_body, int_pair(10, -21));
   assert_eq!(new_header.created_by_transaction_id, tx.get());
   assert_eq!(invisible, None);
-  assert_eq!(visible.as_deref(), Some(b"new".as_slice()));
+  assert_eq!(visible.as_deref(), Some(int_pair(10, -21).as_slice()));
+  assert_eq!(unchanged.as_deref(), Some(int_pair(30, 40).as_slice()));
   Ok(())
 }
 

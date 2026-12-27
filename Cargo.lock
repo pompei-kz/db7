@@ -336,6 +336,7 @@ dependencies = [
  "db7-segment-cache-mirror",
  "db7-storage",
  "db7-tr",
+ "db7-wal",
  "tokio",
 ]
 

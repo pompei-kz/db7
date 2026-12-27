@@ -12,12 +12,10 @@ use crate::{
   SegmentCacheMirror, SegmentIndex,
 };
 
-fn options() -> LineOptions {
-  LineOptions {
-    segment_size_bytes: 1024,
-    segment_count_on_file: 2,
-  }
-}
+#[path = "data_line_for_tests.rs"]
+mod support;
+
+use support::options;
 
 /// Проверяет относительный путь сегмента и переиспользование свободных сегментов DATA и APPENDIX после повторного открытия.
 #[tokio::test]

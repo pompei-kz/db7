@@ -2,11 +2,12 @@
 //!
 //! Запускают собранный исполняемый файл и проверяют справку, алиасы, вывод и коды завершения.
 
-use std::process::{Command, Output};
+use std::process::Output;
 
-fn db7(args: &[&str]) -> Output {
-  Command::new(env!("CARGO_BIN_EXE_db7")).args(args).output().expect("launch db7")
-}
+#[path = "support/commands_for_tests.rs"]
+mod support;
+
+use support::db7;
 
 /// Проверяет, что запуск без аргументов и команда help показывают общую справку со списком команд и алиасом s.
 #[test]

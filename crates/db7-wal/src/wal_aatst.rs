@@ -7,13 +7,10 @@ use db7_fs::MemoryFileSystem;
 use super::*;
 use db7_common::ByteOrder;
 
-fn options(order: ByteOrder) -> WalOptions {
-  WalOptions {
-    byte_order: order,
-    segment_size_bytes: 16,
-    segment_count_on_file: 1,
-  }
-}
+#[path = "wal_for_tests.rs"]
+mod support;
+
+use support::{FailingDirectorySync, options};
 
 /// Проверяет разделение заголовка между файлами при бюджете кеша в один сегмент и чтение после переоткрытия.
 #[tokio::test]
@@ -189,37 +186,6 @@ async fn read_next__rejects_truncated_confirmed_record() -> io::Result<()> {
 
   assert_eq!(error.kind(), io::ErrorKind::InvalidData);
   Ok(())
-}
-
-/// Файловая система для отказа при синхронизации каталога между записью сегментов и публикацией метаданных WAL.
-#[derive(Default)]
-struct FailingDirectorySync {
-  /// Файлы тестовой БД.
-  inner: MemoryFileSystem,
-
-  /// Разрешает один запланированный отказ.
-  fail_next: std::sync::atomic::AtomicBool,
-}
-
-impl FileSystem for FailingDirectorySync {
-  fn canonicalize_directory(&self, path: &Path) -> io::Result<PathBuf> {
-    self.inner.canonicalize_directory(path)
-  }
-
-  fn read_dir_names(&self, directory: &Path) -> io::Result<Vec<std::ffi::OsString>> {
-    self.inner.read_dir_names(directory)
-  }
-
-  fn open(&self, path: &Path, mode: FileMode) -> io::Result<Box<dyn StorageFile>> {
-    self.inner.open(path, mode)
-  }
-
-  fn sync_directory(&self, directory: &Path) -> io::Result<()> {
-    if self.fail_next.swap(false, std::sync::atomic::Ordering::SeqCst) {
-      return Err(io::Error::other("simulated directory sync failure"));
-    }
-    self.inner.sync_directory(directory)
-  }
 }
 
 /// Проверяет, что сбой между синхронизацией сегментов и публикацией конца сохраняет предыдущую границу.
