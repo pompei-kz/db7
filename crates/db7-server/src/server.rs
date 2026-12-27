@@ -19,7 +19,9 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(3);
 
 /// Сервер с единым менеджером операционных для асинхронных задач.
 #[derive(Default)]
+#[rustfmt::skip]
 pub struct Server {
+
   /// Операционные задач сервера.
   contexts: OperationContextManager,
 }

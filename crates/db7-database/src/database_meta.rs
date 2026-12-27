@@ -12,7 +12,9 @@ const META_BYTES: usize = HEADER.len() + 2 * FIELD_BYTES;
 
 /// Префиксы файлов WAL и хранилища транзакций.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
 pub struct DatabaseFilePrefixes {
+
   /// Префикс файлов транзакций.
   pub transaction_prefix: String,
 

@@ -10,7 +10,9 @@ pub(crate) const HEADER_BYTES: usize = 6;
 
 /// Параметры создаваемого журнала. После создания журнала они фиксированы.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
 pub struct WalOptions {
+
   /// Порядок байтов числовых полей.
   pub byte_order: ByteOrder,
 
@@ -42,7 +44,9 @@ impl WalOptions {
 
 /// Ссылка WALRR на начало записи либо на позицию следующей записи в конце журнала.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[rustfmt::skip]
 pub struct WalRecordRef {
+
   /// Индекс сегмента в журнале.
   pub segment_index: u64,
 
@@ -66,7 +70,9 @@ impl WalRecordRef {
 
 /// Подтверждённые метаданные предварительного журнала.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
 pub struct WalMeta {
+
   /// Фиксированные параметры журнала.
   pub options: WalOptions,
 
@@ -90,7 +96,9 @@ pub enum WalRecord {
 }
 
 /// Заголовок записи предварительного журнала.
+#[rustfmt::skip]
 pub(crate) struct WalRecordHeader {
+
   /// Размер заголовка и тела в байтах.
   pub(crate) length_bytes: u32,
 

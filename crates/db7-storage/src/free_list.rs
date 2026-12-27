@@ -17,7 +17,9 @@ use crate::{
 
 /// Состояние одного набора сегментных файлов, необходимое для выделения и освобождения сегментов.
 #[derive(Clone, Copy, Default)]
+#[rustfmt::skip]
 pub(crate) struct SetState {
+
   /// Голова списка свободных сегментов этого набора. Для пустого списка — `None`.
   pub(crate) head: Option<SegmentIndex>,
 

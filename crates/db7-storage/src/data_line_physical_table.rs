@@ -50,7 +50,9 @@ impl DataLineLayout for PhysicalTableLayout {
 }
 
 /// Хранилище сегментов данных и аппендикса физической таблицы.
+#[rustfmt::skip]
 pub struct PhysicalTable {
+
   /// Идентификатор физической линии и таблицы.
   id: u32,
 

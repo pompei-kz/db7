@@ -26,7 +26,9 @@ const META_PREFIX_BYTES: usize = 13;
 const HEAD_BYTES: usize = 8;
 
 /// Монопольно открытая линия данных. Перед освобождением объекта вызовите [`Self::flush`], чтобы записать изменённые сегменты.
+#[rustfmt::skip]
 pub struct DataLine<L: DataLineLayout> {
+
   /// Путь к каталогу линии относительно корня БД.
   directory: PathBuf,
 

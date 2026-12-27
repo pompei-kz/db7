@@ -11,7 +11,9 @@ pub(crate) const NO_SEGMENT: u64 = u64::MAX;
 
 /// Индекс сегмента в пределах одного набора файлов.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[rustfmt::skip]
 pub struct SegmentIndex(
+
   /// Номер сегмента внутри набора файлов, считая с нуля.
   pub u64,
 );
@@ -33,7 +35,9 @@ pub enum SegmentState {
 
 /// Декодированные служебные поля сегмента.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
 pub struct SegmentHeader {
+
   /// Состояние сегмента и, если он свободен, ссылка на следующий свободный сегмент.
   pub state: SegmentState,
 
@@ -115,7 +119,9 @@ impl SegmentHeader {
 }
 
 /// Проверенное представление выделенного сегмента.
+#[rustfmt::skip]
 pub struct Segment<'a> {
+
   /// Полный буфер сегмента вместе с заголовком и массивом ссылок.
   bytes: &'a [u8],
 

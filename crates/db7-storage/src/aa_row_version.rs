@@ -13,7 +13,9 @@ const FROZEN: u8 = 1;
 
 /// Адрес версии строки в наборе DATA.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
 pub struct RowVersionRef {
+
   /// Идентификатор линии физической таблицы.
   pub table_id: u32,
 
@@ -26,7 +28,9 @@ pub struct RowVersionRef {
 
 /// Поля транзакционного заголовка кортежа.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
 pub struct RowVersionHeader {
+
   /// ID создателя или служебное значение окончательного исхода.
   pub created_by_transaction_id: u32,
 
@@ -51,11 +55,14 @@ impl RowVersionHeader {
     if bytes.len() < HEADER_BYTES || bytes[8] & !FROZEN != 0 {
       return Err(invalid("invalid row version header"));
     }
+
     let creator: u32 = u32::from_le_bytes(bytes[..4].try_into().unwrap());
     let frozen: bool = bytes[8] & FROZEN != 0;
+
     if creator == 0 || (frozen && creator != 2) {
       return Err(invalid("invalid row creator"));
     }
+
     Ok(Self {
       created_by_transaction_id: creator,
       invalidated_by_transaction_id: u32::from_le_bytes(bytes[4..8].try_into().unwrap()),

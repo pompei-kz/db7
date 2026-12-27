@@ -32,13 +32,17 @@ pub enum ColumnValue {
 }
 
 /// Описание колонок в порядке их расположения в кортеже.
+#[rustfmt::skip]
 pub struct TableSchema<'a> {
+
   /// Типы колонок физической таблицы.
   columns: &'a [ColumnType],
 }
 
 /// Заголовок файла описания колонок.
+#[rustfmt::skip]
 struct SchemaHeader {
+
   /// Число дескрипторов.
   column_count: u16,
 
@@ -47,7 +51,9 @@ struct SchemaHeader {
 }
 
 /// Дескриптор одной колонки в файле структуры.
+#[rustfmt::skip]
 struct ColumnDescriptor {
+
   /// Код типа колонки.
   type_code: u16,
 
@@ -56,7 +62,9 @@ struct ColumnDescriptor {
 }
 
 /// Области перед значениями колонок в теле кортежа.
+#[rustfmt::skip]
 struct TupleHeader {
+
   /// Биты присутствия значений. Пустая карта означает, что все значения присутствуют.
   null_bitmap: Vec<u8>,
 

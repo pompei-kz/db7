@@ -21,7 +21,9 @@ pub(super) fn test_options() -> TransactionOptions {
 
 /// Файловая система с одноразовым отказом выделения файла или синхронизации перед публикацией.
 #[derive(Default)]
+#[rustfmt::skip]
 pub(super) struct FailingFileSystem {
+
   /// Файлы тестовой БД.
   pub(super) inner: MemoryFileSystem,
 

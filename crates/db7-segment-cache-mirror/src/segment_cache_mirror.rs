@@ -20,7 +20,9 @@ use db7_fs::{FileMode, FileSystem, OsFileSystem, StorageFile};
 /// Например, для корня БД `/srv/db7` ключ с `path = "tables/75.0"` и `offset = 8192`
 /// указывает на байт 8192 файла `/srv/db7/tables/75.0`. В ключе хранится только `tables/75.0`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[rustfmt::skip]
 pub struct SegmentKey {
+
   /// Идентификатор открытия линии в этом кеше.
   pub line: u64,
 
@@ -32,7 +34,9 @@ pub struct SegmentKey {
 }
 
 /// Содержимое сегмента и признак, что его изменения ещё нужно записать на диск.
+#[rustfmt::skip]
 struct SlotData {
+
   /// Полный буфер сегмента в памяти.
   bytes: Box<[u8]>,
 
@@ -41,7 +45,9 @@ struct SlotData {
 }
 
 /// Загруженный сегмент. Связывает защищённый буфер с адресом обратной записи и открытой линией.
+#[rustfmt::skip]
 struct Slot {
+
   /// Логический адрес сегмента в кеше.
   key: SegmentKey,
 
@@ -70,7 +76,9 @@ enum EntryState {
 }
 
 /// Запись индекса для сегмента. Учитывает состояние слота, память и обращения к нему.
+#[rustfmt::skip]
 struct Entry {
+
   /// Состояние загрузки, готовности или вытеснения слота.
   state: EntryState,
 
@@ -89,7 +97,9 @@ struct Entry {
 
 /// Общее состояние кеша для поиска слотов, учёта памяти и выбора кандидатов на вытеснение.
 #[derive(Default)]
+#[rustfmt::skip]
 struct Index {
+
   /// Таблица слотов и выполняющихся операций по логическим адресам сегментов.
   entries: HashMap<SegmentKey, Entry>,
 
@@ -120,7 +130,9 @@ impl Index {
 
 /// Зеркало Кеширования Сегментов. Хранит сегменты в памяти, учитывает обращения
 /// и записывает изменённые сегменты в файловую систему.
+#[rustfmt::skip]
 pub struct SegmentCacheMirror {
+
   /// Предельный суммарный размер буферов и резервов в байтах.
   segment_memory_limit_bytes: usize,
 
@@ -404,7 +416,9 @@ enum Request {
 }
 
 /// Незавершённая загрузка или вытеснение. При отмене освобождает резерв загрузки или возвращает вытесняемый слот в индекс.
+#[rustfmt::skip]
 struct Operation {
+
   /// Кеш, чей индекс обновляется после завершения операции.
   cache: Arc<SegmentCacheMirror>,
 
@@ -492,7 +506,9 @@ impl Slot {
 }
 
 /// Дескриптор доступа к сегменту. Удерживает слот в кеше до своего освобождения.
+#[rustfmt::skip]
 pub struct Pin {
+
   /// Кеш, из которого выдан дескриптор.
   cache: Arc<SegmentCacheMirror>,
 

@@ -16,7 +16,9 @@ const ORDER: ByteOrder = ByteOrder::LittleEndian;
 
 /// Подтверждённая граница выдачи и постоянные параметры транзакций.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
 pub(crate) struct TransactionMeta {
+
   /// Размеры сегментов и файлов.
   pub(crate) options: TransactionOptions,
 

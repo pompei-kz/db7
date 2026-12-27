@@ -12,7 +12,9 @@ use db7_fs::FileSystem;
 use crate::{DatabaseFilePrefixes, database_meta};
 
 /// Параметры экземпляра БД, общие для её модулей.
+#[rustfmt::skip]
 pub struct Database {
+
   /// Абсолютный канонический путь к корню БД.
   root: PathBuf,
 

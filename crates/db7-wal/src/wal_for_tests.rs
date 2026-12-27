@@ -22,7 +22,9 @@ pub(super) fn options(order: ByteOrder) -> WalOptions {
 
 /// Файловая система для отказа при синхронизации каталога между записью сегментов и публикацией метаданных WAL.
 #[derive(Default)]
+#[rustfmt::skip]
 pub(super) struct FailingDirectorySync {
+
   /// Файлы тестовой БД.
   pub(super) inner: MemoryFileSystem,
 

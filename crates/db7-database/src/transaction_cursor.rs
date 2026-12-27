@@ -13,7 +13,9 @@ const SLOT_BYTES: usize = 25;
 
 /// Состояние выдачи коротких идентификаторов транзакций.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
 pub struct TransactionCursor {
+
   /// Текущая эпоха.
   pub epoch: u32,
 

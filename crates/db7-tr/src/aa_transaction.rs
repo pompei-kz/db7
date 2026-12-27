@@ -7,7 +7,11 @@ use std::{cmp::Ordering, io, num::NonZeroU32};
 /// Короткий идентификатор транзакции, допустимый в диапазоне 2..=u32::MAX.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
-pub struct TransactionShortId(NonZeroU32);
+#[rustfmt::skip]
+pub struct TransactionShortId(
+
+  NonZeroU32,
+);
 
 impl TransactionShortId {
   /// Создаёт короткий идентификатор. Значения 0 и 1 зарезервированы.
@@ -55,7 +59,9 @@ impl TransactionShortId {
 /// Полный идентификатор. Сравнивается сначала по эпохе, затем по короткому идентификатору.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(C)]
+#[rustfmt::skip]
 pub struct TransactionFullId {
+
   /// Эпоха, в которой выдан идентификатор.
   pub epoch: u32,
 
@@ -95,7 +101,9 @@ impl TransactionState {
 
 /// Размеры сегментов и сегментных файлов для обоих наборов.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
 pub struct TransactionOptions {
+
   /// Размер сегмента в байтах, кратный четырём.
   pub segment_size_bytes: u32,
 

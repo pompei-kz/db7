@@ -10,7 +10,9 @@ use db7_tr::{TransactionShortId, TransactionState, TransactionStore};
 use crate::Snapshot;
 
 /// Итог изменения с учётом цепочки родителей.
+#[rustfmt::skip]
 pub(crate) struct Outcome {
+
   /// Корневая транзакция.
   pub(crate) root: TransactionShortId,
 

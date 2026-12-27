@@ -20,7 +20,9 @@ pub type OperationContextGuard<'a> = async_lock::MutexGuard<'a, crate::Operation
 
 /// Граница видимости чужих операций для одного снимка.
 #[derive(Clone, Debug)]
+#[rustfmt::skip]
 pub struct Snapshot {
+
   /// Идентификатор зарегистрированного снимка.
   pub id: SnapshotId,
 

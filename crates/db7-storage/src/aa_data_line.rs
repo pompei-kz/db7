@@ -6,7 +6,9 @@ use db7_common::ByteOrder;
 
 /// Общие поля метаданных линии, занимающие первые 13 байт файла.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
 pub struct DataLineMeta {
+
   /// Числовой код структуры хранения линии.
   pub struct_type: u16,
 
@@ -25,7 +27,9 @@ pub struct DataLineMeta {
 
 /// Размеры сегмента и файла, задаваемые при создании линии данных.
 #[derive(Clone, Copy, Debug)]
+#[rustfmt::skip]
 pub struct LineOptions {
+
   /// Размер создаваемого сегмента в байтах. Допустимы степени двойки от 1 КиБ до 1 МиБ включительно.
   pub segment_size_bytes: u32,
 

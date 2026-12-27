@@ -7,7 +7,9 @@ use clap::{Parser, Subcommand};
 /// Аргументы командной строки исполняемого файла `db7`.
 #[derive(Parser)]
 #[command(about = "Набор команд db7")]
+#[rustfmt::skip]
 pub struct Arguments {
+
   /// Команда, выбранная пользователем. При отсутствии команды выводится общая справка.
   #[command(subcommand)]
   pub command: Option<Command>,

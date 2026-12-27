@@ -15,7 +15,9 @@ use crate::{
 };
 
 /// Монопольно открытое хранилище состояний и родительских ссылок.
+#[rustfmt::skip]
 pub struct TransactionStore {
+
   /// Общее зеркало и параметры БД.
   cache: Arc<SegmentCacheMirror>,
 

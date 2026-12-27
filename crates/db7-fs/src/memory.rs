@@ -17,14 +17,18 @@ use super::aa_storage::{FileMode, FileSystem, StorageFile};
 
 /// Независимая файловая система с одним каталогом хранилища и файлами в памяти.
 #[derive(Default)]
+#[rustfmt::skip]
 pub struct MemoryFileSystem {
+
   /// Записи каталога. Открытые дескрипторы сохраняют общий буфер даже при смене имени файла.
   files: Mutex<HashMap<OsString, Arc<FileContents>>>,
 }
 
 /// Содержимое файла, общее для всех его дескрипторов.
 #[derive(Default)]
+#[rustfmt::skip]
 struct FileContents {
+
   /// Данные файла.
   bytes: Mutex<Vec<u8>>,
 
@@ -33,7 +37,9 @@ struct FileContents {
 }
 
 /// Открытый дескриптор файла в памяти.
+#[rustfmt::skip]
 struct MemoryFile {
+
   /// Общие данные и блокировка файла.
   contents: Arc<FileContents>,
 

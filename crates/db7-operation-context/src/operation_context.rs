@@ -14,7 +14,9 @@ use crate::{
 };
 
 /// Состояние одной задачи, работающей с БД.
+#[rustfmt::skip]
 pub struct OperationContext {
+
   /// Идентификатор в менеджере сервера.
   id: OperationContextId,
 
@@ -32,7 +34,9 @@ pub struct OperationContext {
 }
 
 /// Логическая область, которой ID выдаётся при первом изменении.
+#[rustfmt::skip]
 struct Scope {
+
   /// Выданный короткий ID.
   id: Option<TransactionShortId>,
 

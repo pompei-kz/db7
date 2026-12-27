@@ -17,7 +17,9 @@ use db7_tr::{TransactionShortId, TransactionStore};
 use crate::{OperationContext, OperationContextGuard, OperationContextHandle, OperationContextId, Snapshot, SnapshotId};
 
 /// Общие ресурсы одной БД для её операционных.
+#[rustfmt::skip]
 pub struct OperationDatabase {
+
   /// Зеркало и общие параметры БД.
   pub(crate) cache: Arc<SegmentCacheMirror>,
 
@@ -26,7 +28,9 @@ pub struct OperationDatabase {
 }
 
 /// Ресурсы, изменения которых синхронизируются для всех операционных БД.
+#[rustfmt::skip]
 pub(crate) struct DatabaseState {
+
   /// Хранилище исходов транзакций.
   pub(crate) transactions: TransactionStore,
 
@@ -94,14 +98,18 @@ impl OperationDatabase {
 
 /// Реестр операционных сервера в ОЗУ.
 #[derive(Default)]
+#[rustfmt::skip]
 pub struct OperationContextManager {
+
   /// Выданные операционные и следующий идентификатор.
   registry: Mutex<Registry>,
 }
 
 /// Индекс размещённых операционных.
 #[derive(Default)]
+#[rustfmt::skip]
 struct Registry {
+
   /// Следующий ID операционной.
   next_id: OperationContextId,
 
@@ -183,7 +191,9 @@ impl OperationContextManager {
 }
 
 /// Ставит прерванную серверную задачу в очередь асинхронной очистки.
+#[rustfmt::skip]
 struct RequestCleanup<'a> {
+
   /// Менеджер, владеющий операционной.
   manager: &'a OperationContextManager,
 

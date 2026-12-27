@@ -16,7 +16,9 @@ use crate::aa_storage::{FileMode, FileSystem, StorageFile};
 pub struct OsFileSystem;
 
 /// Дескриптор ОС с блокировкой для операций, использующих общий указатель позиции.
+#[rustfmt::skip]
 struct OsFile {
+
   /// Файл, открытый с запрошенными правами доступа.
   file: Mutex<File>,
 }
