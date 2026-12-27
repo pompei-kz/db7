@@ -208,3 +208,74 @@ async fn begin__restores_last_confirmed_boundary_after_io_failure() -> io::Resul
   }
   Ok(())
 }
+
+/// Проверяет доступность верхнего ID после оборачивания, долговечность эпохи и блокировку выдачи средней зоны.
+#[tokio::test]
+async fn wraps_short_ids_without_retiring_the_high_zone() -> io::Result<()> {
+  let fs: Arc<MemoryFileSystem> = Arc::default();
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 4, fs.clone())?);
+  let mut store: TransactionStore = TransactionStore::create(cache.clone(), test_options()).await?;
+  fs.write(fs.directory().join("tr.state.268435455"), [0; 4])?;
+  store.publish(0, TransactionShortId::new(u32::MAX - 1)).await?;
+  let high: TransactionShortId = store.begin_short(None).await?;
+
+  //
+  //
+  let blocked: io::Result<()> = store.begin_overlap(false).await;
+  store.begin_overlap(true).await?;
+  let last_before_issue: Option<TransactionShortId> = store.last_issued_transaction_id();
+  let low: TransactionShortId = store.begin_short(Some(high)).await?;
+  drop(store);
+
+  let mut opened: TransactionStore = TransactionStore::open(cache).await?;
+  let previous_state: TransactionState = opened.state_short(high).await?;
+  let previous_parent: Option<TransactionShortId> = opened.parent_short(low).await?;
+  opened.publish(1, TransactionShortId::new(1_288_490_188)).await?;
+  let middle: io::Result<TransactionShortId> = opened.begin_short(None).await;
+  let refusal: io::Result<()> = opened.end_overlap(false).await;
+  opened.end_overlap(true).await?;
+  let retired: io::Result<TransactionState> = opened.state_short(high).await;
+  //
+  //
+
+  assert!(blocked.is_err());
+  assert_eq!(last_before_issue, Some(high));
+  assert_eq!(low.get(), 2);
+  assert_eq!(opened.epoch(), 1);
+  assert_eq!(previous_state, TransactionState::InProgress);
+  assert_eq!(previous_parent, Some(high));
+
+  assert!(middle.is_err());
+  assert!(refusal.is_err());
+  assert!(retired.is_err());
+  Ok(())
+}
+
+/// Проверяет размер необязательного ID и границы зон при сравнении.
+#[test]
+fn compares_short_ids_using_rollover_zones() {
+  let low: TransactionShortId = TransactionShortId::new(1_288_490_188).unwrap();
+  let middle: TransactionShortId = TransactionShortId::new(1_288_490_189).unwrap();
+  let high: TransactionShortId = TransactionShortId::new(3_006_477_108).unwrap();
+  let below_high: TransactionShortId = TransactionShortId::new(3_006_477_107).unwrap();
+
+  //
+  //
+  let ordinary: io::Result<std::cmp::Ordering> = low.compare(high, false);
+  let wrapped: io::Result<std::cmp::Ordering> = low.compare(high, true);
+  let invalid: io::Result<std::cmp::Ordering> = middle.compare(high, true);
+  //
+  //
+
+  assert_eq!(size_of::<Option<TransactionShortId>>(), 4);
+  assert!(TransactionShortId::new(0).is_none());
+  assert!(TransactionShortId::new(1).is_none());
+
+  assert!(low.is_low());
+  assert!(!middle.is_low());
+  assert!(high.is_high());
+  assert!(!below_high.is_high());
+  assert_eq!(ordinary.unwrap(), std::cmp::Ordering::Less);
+  assert_eq!(wrapped.unwrap(), std::cmp::Ordering::Greater);
+  assert!(invalid.is_err());
+}

@@ -1,0 +1,82 @@
+//! Правила видимости версии в снимке.
+//!
+//! Проверяет создание и удаление отдельно, включая замороженные ссылки и исходы вложенных транзакций.
+
+use std::{cmp::Ordering, io};
+
+use db7_storage::RowVersionHeader;
+use db7_tr::{TransactionShortId, TransactionState, TransactionStore};
+
+use crate::Snapshot;
+
+/// Итог изменения с учётом цепочки родителей.
+pub(crate) struct Outcome {
+  /// Корневая транзакция.
+  pub(crate) root: TransactionShortId,
+
+  /// Состояние ветви. Условная фиксация разрешается через предков.
+  pub(crate) state: TransactionState,
+}
+
+pub(crate) async fn outcome(store: &TransactionStore, mut id: TransactionShortId) -> io::Result<Outcome> {
+  let mut state: TransactionState = TransactionState::Committed;
+  loop {
+    let current: TransactionState = store.state_short(id).await?;
+    match current {
+      TransactionState::Aborted => state = TransactionState::Aborted,
+      TransactionState::InProgress if state != TransactionState::Aborted => state = TransactionState::InProgress,
+      _ => (),
+    }
+    let Some(parent): Option<TransactionShortId> = store.parent_short(id).await? else {
+      if current == TransactionState::SubCommitted {
+        return Err(io::Error::new(
+          io::ErrorKind::InvalidData,
+          "conditionally committed transaction has no parent",
+        ));
+      }
+      return Ok(Outcome { root: id, state });
+    };
+    id = parent;
+  }
+}
+
+pub(crate) async fn change_visible(
+  store: &TransactionStore,
+  snapshot: &Snapshot,
+  own_root: Option<TransactionShortId>,
+  id: TransactionShortId,
+) -> io::Result<bool> {
+  let result: Outcome = outcome(store, id).await?;
+  if own_root == Some(result.root) {
+    return Ok(result.state != TransactionState::Aborted);
+  }
+  let Some(last): Option<TransactionShortId> = snapshot.last_issued_transaction_id else {
+    return Ok(false);
+  };
+  Ok(
+    id.compare(last, store.overlapping())? != Ordering::Greater
+      && !snapshot.active_root_transaction_ids.contains(&result.root)
+      && result.state == TransactionState::Committed,
+  )
+}
+
+pub(crate) async fn visible(
+  store: &TransactionStore,
+  snapshot: &Snapshot,
+  own_root: Option<TransactionShortId>,
+  header: RowVersionHeader,
+) -> io::Result<bool> {
+  if !header.created_by_transaction_id_frozen {
+    let Some(creator): Option<TransactionShortId> = TransactionShortId::new(header.created_by_transaction_id) else {
+      return Ok(false);
+    };
+    if !change_visible(store, snapshot, own_root, creator).await? {
+      return Ok(false);
+    }
+  }
+  match header.invalidated_by_transaction_id {
+    0 => Ok(true),
+    1 => Ok(false),
+    id => Ok(!change_visible(store, snapshot, own_root, TransactionShortId::new(id).unwrap()).await?),
+  }
+}

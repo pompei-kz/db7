@@ -315,6 +315,7 @@ version = "0.1.0"
 name = "db7-database"
 version = "0.1.0"
 dependencies = [
+ "db7-common",
  "db7-fs",
 ]
 
@@ -323,6 +324,19 @@ name = "db7-fs"
 version = "0.1.0"
 dependencies = [
  "tempfile",
+]
+
+[[package]]
+name = "db7-operation-context"
+version = "0.1.0"
+dependencies = [
+ "async-lock",
+ "db7-database",
+ "db7-fs",
+ "db7-segment-cache-mirror",
+ "db7-storage",
+ "db7-tr",
+ "tokio",
 ]
 
 [[package]]
@@ -342,6 +356,7 @@ name = "db7-server"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "db7-operation-context",
 ]
 
 [[package]]
@@ -353,6 +368,7 @@ dependencies = [
  "db7-common",
  "db7-fs",
  "db7-segment-cache-mirror",
+ "db7-tr",
  "tokio",
 ]
 

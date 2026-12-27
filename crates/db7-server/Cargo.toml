@@ -4,4 +4,5 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+db7-operation-context = { path = "../db7-operation-context" }
 ctrlc = "3"

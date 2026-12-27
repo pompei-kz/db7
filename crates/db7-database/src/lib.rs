@@ -4,6 +4,8 @@
 
 mod aa_database;
 mod database_meta;
+mod transaction_cursor;
 
 pub use aa_database::Database;
 pub use database_meta::{DatabaseFilePrefixes, validate_file_prefix};
+pub use transaction_cursor::TransactionCursor;

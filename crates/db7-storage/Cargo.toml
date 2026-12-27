@@ -9,6 +9,7 @@ async-lock = "3"
 blocking = "1"
 db7-fs = { path = "../db7-fs" }
 db7-segment-cache-mirror = { path = "../db7-segment-cache-mirror" }
+db7-tr = { path = "../db7-tr" }
 
 [dev-dependencies]
 db7-fs = { path = "../db7-fs", features = ["test-support"] }

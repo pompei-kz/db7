@@ -1,0 +1,175 @@
+//! Очистка ссылок перед повторной выдачей коротких ID.
+//!
+//! Замораживает подтверждённых создателей и удаляет ссылки, исход которых уже одинаков для всех снимков.
+
+use std::{collections::BTreeSet, io};
+
+use db7_storage::{RowVersionHeader, RowVersionRef, SegmentIndex};
+use db7_tr::{TransactionShortId, TransactionState, TransactionStore};
+
+use crate::{
+  OperationContextId, OperationDatabase, Snapshot, SnapshotId,
+  manager::DatabaseState,
+  visibility::{self, Outcome},
+};
+
+impl OperationDatabase {
+  /// Освобождает устаревшие ссылки и при достижении границы переводит БД в следующий режим выдачи.
+  /// Перед сменой режима `confirm_complete_catalog` проверяет, что открыты все таблицы с версиями
+  /// и вне реестра БД отсутствуют потребители коротких ID. Вызывается под барьером изменений.
+  /// Возвращает ошибку, если переход пока заблокирован.
+  pub async fn maintain_transaction_ids(&self, confirm_complete_catalog: impl FnOnce(&[u32]) -> io::Result<bool>) -> io::Result<()> {
+    let mut state: async_lock::MutexGuard<'_, DatabaseState> = self.state.lock().await;
+    let overlapping: bool = state.transactions.overlapping();
+    let next: Option<TransactionShortId> = state.transactions.next_short_id();
+    let boundary: bool = if overlapping {
+      next.is_none_or(|id: TransactionShortId| !id.is_low())
+    } else {
+      next.is_none()
+    };
+    if !boundary && !overlapping && next.is_some_and(|id: TransactionShortId| !id.is_high()) {
+      return Ok(());
+    }
+    if boundary {
+      let registered: Vec<u32> = state.tables.keys().copied().collect();
+      if !confirm_complete_catalog(&registered)? {
+        return Err(io::Error::other("transaction rollover requires a complete catalog"));
+      }
+      abort_blocking_contexts(&mut state, overlapping).await?;
+    }
+
+    let blocked: bool = clean_tables(&mut state, overlapping).await?;
+    if boundary {
+      if blocked {
+        return Err(io::Error::other("transaction IDs still referenced by row versions"));
+      }
+      if overlapping {
+        state.transactions.end_overlap(true).await?;
+      } else {
+        state.transactions.begin_overlap(true).await?;
+      }
+    }
+    Ok(())
+  }
+}
+
+fn needs_retirement(id: TransactionShortId, overlapping: bool) -> bool {
+  if overlapping { id.is_high() } else { !id.is_high() }
+}
+
+async fn abort_blocking_contexts(state: &mut DatabaseState, overlapping: bool) -> io::Result<()> {
+  let mut owners: BTreeSet<OperationContextId> = state
+    .roots
+    .iter()
+    .filter(|(id, _): &(&TransactionShortId, &OperationContextId)| needs_retirement(**id, overlapping))
+    .map(|(_, owner): (&TransactionShortId, &OperationContextId)| *owner)
+    .collect();
+  for snapshot in state.snapshots.values() {
+    if snapshot
+      .last_issued_transaction_id
+      .is_none_or(|id: TransactionShortId| needs_retirement(id, overlapping))
+      || snapshot
+        .active_root_transaction_ids
+        .iter()
+        .any(|&id: &TransactionShortId| needs_retirement(id, overlapping))
+    {
+      owners.insert(snapshot.owner_context_id);
+    }
+  }
+  let roots: Vec<TransactionShortId> = state
+    .roots
+    .iter()
+    .filter(|(_, owner): &(&TransactionShortId, &OperationContextId)| owners.contains(owner))
+    .map(|(&id, _): (&TransactionShortId, &OperationContextId)| id)
+    .collect();
+
+  for id in roots {
+    state.transactions.set_state_short(id, TransactionState::Aborted).await?;
+    state.roots.remove(&id);
+  }
+  state.revoked.extend(owners.iter().copied());
+  state
+    .snapshots
+    .retain(|_: &SnapshotId, snapshot: &mut Snapshot| !owners.contains(&snapshot.owner_context_id));
+  Ok(())
+}
+
+async fn clean_tables(state: &mut DatabaseState, overlapping: bool) -> io::Result<bool> {
+  let mut blocked: bool = false;
+  for table in state.tables.values_mut() {
+    for index in 0..table.segment_count()? {
+      let segment: SegmentIndex = SegmentIndex(index);
+      for (tuple, original) in table.headers(segment).await?.into_iter().enumerate() {
+        let mut header: RowVersionHeader = original;
+        if let Some(creator) = TransactionShortId::new(header.created_by_transaction_id)
+          && !header.created_by_transaction_id_frozen
+          && chain_needs_retirement(&state.transactions, creator, overlapping).await?
+        {
+          let result: Outcome = visibility::outcome(&state.transactions, creator).await?;
+          match result.state {
+            TransactionState::Aborted => {
+              header.created_by_transaction_id = 1;
+              header.invalidated_by_transaction_id = 0;
+            }
+            TransactionState::Committed if visible_to_all(&state.transactions, state.snapshots.values(), creator).await? => {
+              header.created_by_transaction_id = 2;
+              header.created_by_transaction_id_frozen = true;
+            }
+            _ => blocked = true,
+          }
+        }
+        if let Some(deleter) = TransactionShortId::new(header.invalidated_by_transaction_id)
+          && chain_needs_retirement(&state.transactions, deleter, overlapping).await?
+        {
+          let result: Outcome = visibility::outcome(&state.transactions, deleter).await?;
+          match result.state {
+            TransactionState::Aborted => header.invalidated_by_transaction_id = 0,
+            TransactionState::Committed if visible_to_all(&state.transactions, state.snapshots.values(), deleter).await? => {
+              header.invalidated_by_transaction_id = 1;
+            }
+            _ => blocked = true,
+          }
+        }
+        if header != original {
+          table
+            .write_header(
+              RowVersionRef {
+                table_id: table.id(),
+                segment,
+                tuple,
+              },
+              header,
+            )
+            .await?;
+        }
+      }
+    }
+    table.flush().await?;
+  }
+  Ok(blocked)
+}
+
+async fn chain_needs_retirement(store: &TransactionStore, mut id: TransactionShortId, overlapping: bool) -> io::Result<bool> {
+  loop {
+    if needs_retirement(id, overlapping) {
+      return Ok(true);
+    }
+    let Some(parent): Option<TransactionShortId> = store.parent_short(id).await? else {
+      return Ok(false);
+    };
+    id = parent;
+  }
+}
+
+async fn visible_to_all<'a>(
+  store: &TransactionStore,
+  snapshots: impl Iterator<Item = &'a Snapshot>,
+  id: TransactionShortId,
+) -> io::Result<bool> {
+  for snapshot in snapshots {
+    if !visibility::change_visible(store, snapshot, None, id).await? {
+      return Ok(false);
+    }
+  }
+  Ok(true)
+}

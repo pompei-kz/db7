@@ -2,22 +2,53 @@
 //!
 //! Различает короткий адрес слота и полный идентификатор, содержащий эпоху выдачи.
 
-use std::io;
+use std::{cmp::Ordering, io, num::NonZeroU32};
 
 /// Короткий идентификатор транзакции, допустимый в диапазоне 2..=u32::MAX.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
-pub struct TransactionShortId(u32);
+pub struct TransactionShortId(NonZeroU32);
 
 impl TransactionShortId {
   /// Создаёт короткий идентификатор. Значения 0 и 1 зарезервированы.
   pub const fn new(value: u32) -> Option<Self> {
-    if value >= 2 { Some(Self(value)) } else { None }
+    match NonZeroU32::new(value) {
+      Some(value) if value.get() >= 2 => Some(Self(value)),
+      _ => None,
+    }
   }
 
   /// Возвращает числовое значение идентификатора.
   pub const fn get(self) -> u32 {
-    self.0
+    self.0.get()
+  }
+}
+
+const RANGE: u64 = 1 << 32;
+
+impl TransactionShortId {
+  /// Проверяет принадлежность нижней зоне диапазона.
+  pub const fn is_low(self) -> bool {
+    (self.get() as u64) * 10 < 3 * RANGE
+  }
+
+  /// Проверяет принадлежность верхней зоне диапазона.
+  pub const fn is_high(self) -> bool {
+    (self.get() as u64) * 10 > 7 * RANGE
+  }
+
+  /// Сравнивает хронологию ID в обычном или переходном режиме.
+  /// В переходном режиме ID средней зоны считается ошибкой.
+  pub fn compare(self, other: Self, overlapping: bool) -> io::Result<Ordering> {
+    if overlapping {
+      if !(self.is_low() || self.is_high()) || !(other.is_low() || other.is_high()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "transaction ID outside rollover zones"));
+      }
+      if self.is_high() != other.is_high() {
+        return Ok(other.is_high().cmp(&self.is_high()));
+      }
+    }
+    Ok(self.cmp(&other))
   }
 }
 

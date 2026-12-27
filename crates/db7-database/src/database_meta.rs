@@ -79,7 +79,7 @@ pub(crate) fn write(root: &Path, fs: &dyn FileSystem, prefixes: &DatabaseFilePre
 pub(crate) fn read(root: &Path, fs: &dyn FileSystem) -> io::Result<DatabaseFilePrefixes> {
   let file: Box<dyn StorageFile> = fs.open(&root.join("db.meta"), FileMode::Read)?;
   let mut bytes: [u8; META_BYTES] = [0; META_BYTES];
-  if file.size_bytes()? != META_BYTES as u64 {
+  if file.size_bytes()? < META_BYTES as u64 {
     return Err(invalid());
   }
   file.read_exact_at(0, &mut bytes)?;

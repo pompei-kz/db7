@@ -8,3 +8,4 @@
 - [П4 Справочники](dict.md#П4)
 - [П5 Предварительный журнал](storage/wal.md#П5)
 - [П6 Хранилище транзакций](storage/transactions.md#П6)
+- [П7 Операционная](storage/operation-context.md#П7)

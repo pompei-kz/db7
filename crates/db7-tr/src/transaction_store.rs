@@ -5,6 +5,7 @@
 use std::{io, path::PathBuf, sync::Arc};
 
 use db7_common::ByteOrder;
+use db7_database::{Database, TransactionCursor};
 use db7_fs::{FileMode, FileSystem, StorageFile};
 use db7_segment_cache_mirror::{Pin, SegmentCacheMirror, SegmentKey};
 
@@ -23,6 +24,12 @@ pub struct TransactionStore {
 
   /// Заблокированный файл метаданных, удерживающий владение сегментами в кеше.
   lease: Arc<dyn StorageFile>,
+
+  /// Файл БД с долговечной позицией выдачи.
+  cursor_file: Arc<dyn StorageFile>,
+
+  /// Допускает сохранившиеся ID предыдущей эпохи.
+  overlapping: bool,
 
   /// Последние подтверждённые метаданные.
   meta: TransactionMeta,
@@ -53,49 +60,92 @@ impl TransactionStore {
     let fs: Arc<dyn FileSystem> = cache.file_system().clone();
     let root: PathBuf = cache.database_root().to_path_buf();
     let prefix: String = cache.database().file_prefixes().transaction_prefix.clone();
-    let (lease, meta): (Box<dyn StorageFile>, TransactionMeta) = blocking::unblock(move || {
-      let path: PathBuf = root.join(format!("{prefix}.meta"));
-      if create.is_some() {
-        let states: String = format!("{prefix}.state.");
-        let parents: String = format!("{prefix}.parent.");
-        for name in fs.read_dir_names(&root)? {
-          if name
-            .to_str()
-            .is_some_and(|name: &str| name.starts_with(&states) || name.starts_with(&parents))
-          {
-            return Err(io::Error::new(
-              io::ErrorKind::AlreadyExists,
-              "transaction segment files already exist",
-            ));
+    let (lease, cursor_file, meta, overlapping): (Box<dyn StorageFile>, Box<dyn StorageFile>, TransactionMeta, bool) =
+      blocking::unblock(move || {
+        let path: PathBuf = root.join(format!("{prefix}.meta"));
+        if create.is_some() {
+          let states: String = format!("{prefix}.state.");
+          let parents: String = format!("{prefix}.parent.");
+          for name in fs.read_dir_names(&root)? {
+            if name
+              .to_str()
+              .is_some_and(|name: &str| name.starts_with(&states) || name.starts_with(&parents))
+            {
+              return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "transaction segment files already exist",
+              ));
+            }
           }
         }
-      }
-      let mode: FileMode = if create.is_some() {
-        FileMode::CreateNew
-      } else {
-        FileMode::ReadWrite
-      };
-      let lease: Box<dyn StorageFile> = fs.open(&path, mode)?;
-      lease.try_lock()?;
-      let meta: TransactionMeta = if let Some(meta) = create {
-        transaction_meta::store(lease.as_ref(), meta)?;
-        fs.sync_directory(&root)?;
-        meta
-      } else {
-        transaction_meta::load(lease.as_ref())?
-      };
-      Ok::<_, io::Error>((lease, meta))
-    })
-    .await?;
+        let mode: FileMode = if create.is_some() {
+          FileMode::CreateNew
+        } else {
+          FileMode::ReadWrite
+        };
+        let lease: Box<dyn StorageFile> = fs.open(&path, mode)?;
+        lease.try_lock()?;
+        let mut meta: TransactionMeta = if let Some(meta) = create {
+          transaction_meta::store(lease.as_ref(), meta)?;
+          fs.sync_directory(&root)?;
+          meta
+        } else {
+          transaction_meta::load(lease.as_ref())?
+        };
+        let cursor_path: PathBuf = root.join("db.meta");
+        let cursor_file: Box<dyn StorageFile> = match fs.open(&cursor_path, FileMode::ReadWrite) {
+          Ok(file) => file,
+          Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Database::create(
+              &root,
+              db7_database::DatabaseFilePrefixes {
+                transaction_prefix: prefix.clone(),
+                ..db7_database::DatabaseFilePrefixes::default()
+              },
+              fs.as_ref(),
+            )?;
+            fs.open(&cursor_path, FileMode::ReadWrite)?
+          }
+          Err(error) => return Err(error),
+        };
+        cursor_file.try_lock()?;
+        let cursor: TransactionCursor = match TransactionCursor::load(cursor_file.as_ref())? {
+          Some(cursor) if create.is_none() => cursor,
+          Some(_) => return Err(invalid("transaction cursor already exists")),
+          None if cursor_file.size_bytes()? <= 37 => {
+            let cursor: TransactionCursor = TransactionCursor {
+              epoch: meta.epoch,
+              last: meta.last.map_or(0, TransactionShortId::get),
+              overlapping: false,
+              generation: 0,
+            };
+            cursor.store(cursor_file.as_ref())?;
+            cursor
+          }
+          None => return Err(invalid("no valid transaction cursor in database metadata")),
+        };
+        meta.epoch = cursor.epoch;
+        meta.last = TransactionShortId::new(cursor.last);
+        meta.generation = cursor.generation;
+        Ok::<_, io::Error>((lease, cursor_file, meta, cursor.overlapping))
+      })
+      .await?;
     meta.options.validate(cache.segment_memory_limit_bytes())?;
     let line: u64 = cache.register_line();
     Ok(Self {
       cache,
       line,
       lease: Arc::from(lease),
+      cursor_file: Arc::from(cursor_file),
+      overlapping,
       meta,
       interrupted: false,
     })
+  }
+
+  /// Возвращает общее зеркало открытого хранилища.
+  pub fn segment_cache(&self) -> &Arc<SegmentCacheMirror> {
+    &self.cache
   }
 
   /// Возвращает параметры раскладки сегментных файлов.
@@ -108,8 +158,61 @@ impl TransactionStore {
     self.meta.epoch
   }
 
+  /// Возвращает последнюю выданную позицию для снимка.
+  pub fn last_issued_transaction_id(&self) -> Option<TransactionShortId> {
+    self
+      .meta
+      .last
+      .or_else(|| self.overlapping.then(|| TransactionShortId::new(u32::MAX).unwrap()))
+  }
+
+  /// Указывает, что верхние ID предыдущей эпохи ещё доступны.
+  pub fn overlapping(&self) -> bool {
+    self.overlapping
+  }
+
+  /// Возвращает следующий короткий ID, если диапазон эпохи ещё не исчерпан.
+  pub fn next_short_id(&self) -> Option<TransactionShortId> {
+    self
+      .meta
+      .last
+      .map_or(1, TransactionShortId::get)
+      .checked_add(1)
+      .and_then(TransactionShortId::new)
+  }
+
+  /// Выдаёт короткий ID новой транзакции.
+  pub async fn begin_short(&mut self, parent: Option<TransactionShortId>) -> io::Result<TransactionShortId> {
+    let parent: Option<TransactionFullId> = parent.map(|id: TransactionShortId| self.full(id));
+    Ok(self.begin(parent).await?.short_id)
+  }
+
+  /// Читает состояние короткого ID из допустимой зоны.
+  pub async fn state_short(&self, id: TransactionShortId) -> io::Result<TransactionState> {
+    self.state(self.full(id)).await
+  }
+
+  /// Читает короткий ID родителя.
+  pub async fn parent_short(&self, id: TransactionShortId) -> io::Result<Option<TransactionShortId>> {
+    self.parent(self.full(id)).await
+  }
+
+  /// Сохраняет состояние короткого ID.
+  pub async fn set_state_short(&mut self, id: TransactionShortId, state: TransactionState) -> io::Result<()> {
+    self.set_state(self.full(id), state).await
+  }
+
+  fn full(&self, short_id: TransactionShortId) -> TransactionFullId {
+    let epoch: u32 = if self.overlapping && short_id.is_high() {
+      self.meta.epoch - 1
+    } else {
+      self.meta.epoch
+    };
+    TransactionFullId { epoch, short_id }
+  }
+
   /// Выдаёт идентификатор новой активной транзакции и сохраняет её родителя, если он задан.
-  /// Возвращает ошибку, если родитель не выдан в текущей эпохе или диапазон эпохи исчерпан.
+  /// Сохранённый интерфейс с полным ID. Для новых потребителей используется [`Self::begin_short`].
   pub async fn begin(&mut self, parent: Option<TransactionFullId>) -> io::Result<TransactionFullId> {
     self.ensure_ready()?;
     if let Some(parent) = parent {
@@ -122,6 +225,9 @@ impl TransactionStore {
       .checked_add(1)
       .ok_or_else(|| io::Error::other("transaction ID epoch exhausted"))?;
     let short_id: TransactionShortId = TransactionShortId::new(next).expect("next transaction ID starts at 2");
+    if self.overlapping && !short_id.is_low() {
+      return Err(input("previous epoch must be retired before issuing middle-zone IDs"));
+    }
     let parent_value: u32 = parent.map_or(0, |parent: TransactionFullId| parent.short_id.get());
     let (parent_key, parent_offset): (SegmentKey, usize) = self.address("parent", u64::from(next) * 4)?;
     let (state_key, state_offset): (SegmentKey, usize) = self.address("state", u64::from(next) / 4)?;
@@ -179,7 +285,8 @@ impl TransactionStore {
     if value == 0 {
       return Ok(None);
     }
-    let parent: Option<TransactionShortId> = TransactionShortId::new(value).filter(|&parent: &TransactionShortId| parent < id.short_id);
+    let parent: Option<TransactionShortId> = TransactionShortId::new(value)
+      .filter(|&parent: &TransactionShortId| parent.compare(id.short_id, self.overlapping).is_ok_and(std::cmp::Ordering::is_lt));
     parent.map(Some).ok_or_else(|| invalid("invalid parent transaction ID"))
   }
 
@@ -214,7 +321,7 @@ impl TransactionStore {
   /// Вызывающая сторона удерживает барьер повторного использования до завершения операции.
   pub async fn advance_epoch(&mut self, confirm_reuse: impl FnOnce(u32) -> io::Result<bool>) -> io::Result<u32> {
     self.ensure_ready()?;
-    if self.meta.last.map(TransactionShortId::get) != Some(u32::MAX) {
+    if self.overlapping || self.meta.last.map(TransactionShortId::get) != Some(u32::MAX) {
       return Err(input("current transaction epoch is not exhausted"));
     }
     let epoch: u32 = self
@@ -231,6 +338,35 @@ impl TransactionStore {
     Ok(epoch)
   }
 
+  /// Начинает переходный режим. Подтверждение должно гарантировать отсутствие ссылок вне верхней зоны.
+  pub async fn begin_overlap(&mut self, confirmed: bool) -> io::Result<()> {
+    self.ensure_ready()?;
+    if !confirmed || self.overlapping || self.next_short_id().is_some() {
+      return Err(input("transaction rollover is blocked"));
+    }
+    let epoch: u32 = self
+      .meta
+      .epoch
+      .checked_add(1)
+      .ok_or_else(|| io::Error::other("transaction epoch exhausted"))?;
+    self.interrupted = true;
+    self.publish_cursor(epoch, None, true).await?;
+    self.interrupted = false;
+    Ok(())
+  }
+
+  /// Завершает переходный режим после очистки всех ссылок на предыдущую эпоху.
+  pub async fn end_overlap(&mut self, confirmed: bool) -> io::Result<()> {
+    self.ensure_ready()?;
+    if !confirmed || !self.overlapping {
+      return Err(input("previous epoch is still in use"));
+    }
+    self.interrupted = true;
+    self.publish_cursor(self.meta.epoch, self.meta.last, false).await?;
+    self.interrupted = false;
+    Ok(())
+  }
+
   fn ensure_ready(&self) -> io::Result<()> {
     if self.interrupted {
       return Err(io::Error::other("transaction store must be reopened after an interrupted update"));
@@ -240,7 +376,11 @@ impl TransactionStore {
 
   fn check_issued(&self, id: TransactionFullId) -> io::Result<()> {
     self.ensure_ready()?;
-    if id.epoch != self.meta.epoch || self.meta.last.is_none_or(|last: TransactionShortId| id.short_id > last) {
+    let previous: bool = self.overlapping && id.short_id.is_high() && id.epoch == self.meta.epoch - 1;
+    let current: bool = id.epoch == self.meta.epoch
+      && (!self.overlapping || id.short_id.is_low())
+      && self.meta.last.is_some_and(|last: TransactionShortId| id.short_id <= last);
+    if !(previous || current) {
       return Err(input("transaction ID is not issued in the current epoch"));
     }
     Ok(())
@@ -321,20 +461,32 @@ impl TransactionStore {
   }
 
   async fn publish(&mut self, epoch: u32, last: Option<TransactionShortId>) -> io::Result<()> {
+    self.publish_cursor(epoch, last, self.overlapping).await
+  }
+
+  async fn publish_cursor(&mut self, epoch: u32, last: Option<TransactionShortId>, overlapping: bool) -> io::Result<()> {
     let generation: u64 = self
       .meta
       .generation
       .checked_add(1)
       .ok_or_else(|| io::Error::other("transaction metadata generation exhausted"))?;
-    let meta: TransactionMeta = TransactionMeta {
+    let cursor: TransactionCursor = TransactionCursor {
       epoch,
-      last,
+      last: last.map_or(0, TransactionShortId::get),
+      overlapping,
       generation,
-      ..self.meta
     };
+    let file: Arc<dyn StorageFile> = self.cursor_file.clone();
     let lease: Arc<dyn StorageFile> = self.lease.clone();
-    blocking::unblock(move || transaction_meta::store(lease.as_ref(), meta)).await?;
-    self.meta = meta;
+    blocking::unblock(move || {
+      let _lease: Arc<dyn StorageFile> = lease;
+      cursor.store(file.as_ref())
+    })
+    .await?;
+    self.meta.epoch = epoch;
+    self.meta.last = last;
+    self.meta.generation = generation;
+    self.overlapping = overlapping;
     Ok(())
   }
 }

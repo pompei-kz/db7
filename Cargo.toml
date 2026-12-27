@@ -9,6 +9,7 @@ members = [
   "crates/db7-common",
   "crates/db7-database",
   "crates/db7-fs",
+  "crates/db7-operation-context",
   "crates/db7-segment-cache-mirror",
   "crates/db7-server",
   "crates/db7-storage",

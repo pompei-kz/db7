@@ -104,6 +104,10 @@ impl<L: DataLineLayout> DataLine<L> {
   /// Каталог линии должен находиться в корне БД или внутри него.
   /// Порядок байтов пользовательских данных берётся из настроек платформы.
   ///
+  pub(crate) fn segment_cache(&self) -> &Arc<SegmentCacheMirror> {
+    &self.cache
+  }
+
   /// Возвращает ошибку, если параметры или размер кеша недопустимы, файлы линии уже существуют
   /// либо запись не удалась.
   pub async fn create(directory: impl AsRef<Path>, id: u32, options: LineOptions, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {

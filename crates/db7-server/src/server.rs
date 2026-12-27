@@ -5,12 +5,40 @@
 use std::{
   error::Error,
   io::{self, Write},
-  sync::mpsc::{self, RecvTimeoutError},
+  sync::{
+    Arc,
+    mpsc::{self, RecvTimeoutError},
+  },
   thread,
   time::Duration,
 };
 
+use db7_operation_context::{OperationContext, OperationContextManager, OperationDatabase};
+
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(3);
+
+/// Сервер с единым менеджером операционных для асинхронных задач.
+#[derive(Default)]
+pub struct Server {
+  /// Операционные задач сервера.
+  contexts: OperationContextManager,
+}
+
+impl Server {
+  /// Возвращает менеджер для выдачи и завершения операционной задачей сервера.
+  pub fn operation_contexts(&self) -> &OperationContextManager {
+    &self.contexts
+  }
+
+  /// Выполняет запрос в выделенной операционной и закрывает её, в том числе при ошибке обработчика.
+  pub async fn handle_request<T>(
+    &self,
+    database: Arc<OperationDatabase>,
+    request: impl AsyncFnOnce(&mut OperationContext) -> io::Result<T>,
+  ) -> io::Result<T> {
+    self.contexts.execute(database, request).await
+  }
+}
 
 /// Запускает сервер и пишет сообщения о его состоянии в `output` каждые три секунды.
 /// После Ctrl+C дожидается завершения рабочего потока и сбрасывает буфер вывода.
