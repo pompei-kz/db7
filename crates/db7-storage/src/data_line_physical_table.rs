@@ -62,14 +62,19 @@ pub struct PhysicalTable {
 }
 
 impl PhysicalTable {
-  /// Создаёт линию физической таблицы с наборами `DATA` и `APPENDIX` в существующем каталоге.
-  /// Параметры и возможные ошибки описаны в [`DataLine::create`].
+  /// Создаёт физическую таблицу с заголовками версий кортежей.
   pub async fn create(directory: impl AsRef<Path>, id: u32, options: LineOptions, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
-    Ok(Self {
-      id,
-      versioned: false,
-      line: DataLine::create(directory, id, options, cache).await?,
+    let line: DataLine<PhysicalTableLayout> = DataLine::create(directory, id, options, cache.clone()).await?;
+    let path: PathBuf = line.structure_path().with_extension("versions");
+    let fs: Arc<dyn FileSystem> = cache.file_system().clone();
+    blocking::unblock(move || {
+      let file: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateNew)?;
+      file.write_all_at(0, VERSION_MARKER)?;
+      file.sync_all()?;
+      fs.sync_directory(path.parent().expect("table directory"))
     })
+    .await?;
+    Ok(Self { id, versioned: true, line })
   }
 
   /// Открывает существующую физическую таблицу монопольно, проверяет её тип и списки свободных сегментов.
@@ -94,27 +99,6 @@ impl PhysicalTable {
     })
     .await?;
     Ok(Self { id, versioned, line })
-  }
-
-  /// Создаёт физическую таблицу с заголовками версий кортежей.
-  pub async fn create_versioned(
-    directory: impl AsRef<Path>,
-    id: u32,
-    options: LineOptions,
-    cache: Arc<SegmentCacheMirror>,
-  ) -> io::Result<Self> {
-    let mut table: Self = Self::create(directory, id, options, cache.clone()).await?;
-    let path: PathBuf = table.structure_path().with_extension("versions");
-    let fs: Arc<dyn FileSystem> = cache.file_system().clone();
-    blocking::unblock(move || {
-      let file: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateNew)?;
-      file.write_all_at(0, VERSION_MARKER)?;
-      file.sync_all()?;
-      fs.sync_directory(path.parent().expect("table directory"))
-    })
-    .await?;
-    table.versioned = true;
-    Ok(table)
   }
 
   /// Возвращает идентификатор таблицы, равный идентификатору физической линии.
