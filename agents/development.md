@@ -20,6 +20,8 @@ Give every closure parameter an explicit type, including ignored parameters. For
 
 Put all tests in separate files named `<tested_file_stem>_aatst.rs`. For example, tests for `segment.rs` go in `segment_aatst.rs`. Keep unit test files beside the code they cover and declare their modules with `#[cfg(test)]` and `#[path = "segment_aatst.rs"]` using the actual filename. Place integration test files in the package's `tests/` directory. Add a regression test when fixing behavior the suite does not cover.
 
+Keep test functions in `<tested_file_stem>_aatst.rs`. Move test helpers, fixture types, and test doubles into `<tested_file_stem>_for_tests.rs`, and include that file from the test module. For integration tests, put the helper file in a subdirectory under `tests/` so Cargo treats it as a module.
+
 Name tests for a specific method as `<method_name>__<behavior_description>`, with exactly two underscores after the method name. For example, `allocate_segment__reuses_free_segment` tests `allocate_segment`. For a test covering a broader scenario, use a descriptive name such as `reuses_empty_segments_after_reopen`.
 
 Document every test function in Russian with a `///` comment above its test attribute. Describe the scenario and the expected behavior it verifies.
