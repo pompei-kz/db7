@@ -4,6 +4,33 @@
 
 use db7_common::ByteOrder;
 
+/// 32-битный идентификатор линии данных. Ноль является допустимым идентификатором.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
+#[rustfmt::skip]
+pub struct DataLineId(
+
+  u32,
+);
+
+impl DataLineId {
+  /// Создаёт идентификатор из его числового значения.
+  pub const fn new(value: u32) -> Self {
+    Self(value)
+  }
+
+  /// Возвращает числовое значение идентификатора.
+  pub const fn get(self) -> u32 {
+    self.0
+  }
+}
+
+impl std::fmt::Display for DataLineId {
+  fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    std::fmt::Display::fmt(&self.0, formatter)
+  }
+}
+
 /// Общие поля метаданных линии, занимающие первые 13 байт файла.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[rustfmt::skip]
@@ -64,5 +91,5 @@ pub trait DataLineLayout: Send + Sync + 'static {
   const SEGMENT_SETS: &'static [Self::SegmentSet];
 
   /// Возвращает префикс имени файла линии `id` для набора `set`, включая точку перед номером файла.
-  fn file_prefix(id: u32, set: Self::SegmentSet) -> String;
+  fn file_prefix(id: DataLineId, set: Self::SegmentSet) -> String;
 }

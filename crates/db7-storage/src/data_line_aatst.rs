@@ -7,7 +7,7 @@ use std::{io, path::PathBuf, sync::Arc};
 use db7_fs::{FileMode, FileSystem, MemoryFileSystem};
 
 use crate::{
-  LineOptions, PhysicalTable,
+  DataLineId, LineOptions, PhysicalTable,
   PhysicalTableSegmentSet::{Appendix, Data},
   SegmentCacheMirror, SegmentIndex,
 };
@@ -27,7 +27,7 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
 
   //
   //
-  let mut table: PhysicalTable = PhysicalTable::create(fs.directory(), 75, options(), cache.clone()).await?;
+  let mut table: PhysicalTable = PhysicalTable::create(fs.directory(), DataLineId::new(75), options(), cache.clone()).await?;
   let structure_path: PathBuf = table.structure_path();
   let initial_head: Option<SegmentIndex> = table.line().free_head(Data)?;
   let segment_path: PathBuf = table.line().key(table.line().set_position(Data)?, SegmentIndex(0)).path;
@@ -47,7 +47,7 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   drop(table);
 
   let meta: Vec<u8> = fs.read(fs.directory().join("75.meta"))?;
-  let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), 75, cache).await?;
+  let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), DataLineId::new(75), cache).await?;
   let reused: [SegmentIndex; 3] = [
     table.allocate_segment(Data).await?,
     table.allocate_segment(Appendix).await?,
@@ -61,7 +61,7 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   //
 
   assert_eq!(structure_path, expected_structure);
-  assert_eq!(table.id(), 75);
+  assert_eq!(table.id(), DataLineId::new(75));
   assert!(table.has_row_versions());
   assert_eq!(segment_path, PathBuf::from("75.0"));
   assert_eq!(initial_head, None);
@@ -93,7 +93,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
 
     let mut table: PhysicalTable = PhysicalTable::create(
       fs.directory(),
-      75,
+      DataLineId::new(75),
       LineOptions {
         segment_size_bytes: size as u32,
         ..options()
@@ -113,7 +113,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
     let oversized_write: io::Result<()> = table.write_tuples(Data, index, &[&oversized]).await;
     table.flush().await?;
     drop(table);
-    let table: PhysicalTable = PhysicalTable::open(fs.directory(), 75, cache).await?;
+    let table: PhysicalTable = PhysicalTable::open(fs.directory(), DataLineId::new(75), cache).await?;
     let (count, tuples): (usize, [Option<Vec<u8>>; 4]) = table
       .read_segment(Data, index, |segment: crate::Segment<'_>| {
         (
@@ -144,7 +144,7 @@ async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 1024, fs.clone())?);
 
-  let mut table: PhysicalTable = PhysicalTable::create(fs.directory(), 4, options(), cache.clone()).await?;
+  let mut table: PhysicalTable = PhysicalTable::create(fs.directory(), DataLineId::new(4), options(), cache.clone()).await?;
   for _ in 0..3 {
     table.allocate_segment(Data).await?;
   }
@@ -165,7 +165,7 @@ async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated
 
   //
   //
-  let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), 4, cache).await?;
+  let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), DataLineId::new(4), cache).await?;
   let allocated: [SegmentIndex; 3] = [
     table.allocate_segment(Data).await?,
     table.allocate_segment(Data).await?,
@@ -185,14 +185,16 @@ async fn open__rejects_simultaneous_ownership_and_truncated_meta() -> io::Result
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 1024, fs.clone())?);
 
-  let table: PhysicalTable = PhysicalTable::create(fs.directory(), 1, options(), cache.clone()).await?;
+  let table: PhysicalTable = PhysicalTable::create(fs.directory(), DataLineId::new(1), options(), cache.clone()).await?;
 
   //
   //
-  let duplicate_error: Option<io::Error> = PhysicalTable::open(fs.directory().join("."), 1, cache.clone()).await.err();
+  let duplicate_error: Option<io::Error> = PhysicalTable::open(fs.directory().join("."), DataLineId::new(1), cache.clone())
+    .await
+    .err();
   drop(table);
   fs.open(&fs.directory().join("1.meta"), FileMode::Write)?.set_len(21)?;
-  let truncated: io::Result<PhysicalTable> = PhysicalTable::open(fs.directory(), 1, cache).await;
+  let truncated: io::Result<PhysicalTable> = PhysicalTable::open(fs.directory(), DataLineId::new(1), cache).await;
   //
   //
 

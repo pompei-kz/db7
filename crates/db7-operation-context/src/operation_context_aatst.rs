@@ -7,7 +7,7 @@ use std::{io, sync::Arc};
 use db7_common::ByteOrder;
 use db7_fs::{FileMode, FileSystem, MemoryFileSystem, StorageFile};
 use db7_segment_cache_mirror::SegmentCacheMirror;
-use db7_storage::{ColumnType, ColumnValue, LineOptions, PhysicalTable, RowVersionHeader, SegmentIndex, TableSchema};
+use db7_storage::{ColumnType, ColumnValue, DataLineId, LineOptions, PhysicalTable, RowVersionHeader, SegmentIndex, TableSchema};
 use db7_tr::{TransactionOptions, TransactionShortId, TransactionState, TransactionStore};
 use db7_wal::{Wal, WalOptions};
 
@@ -23,9 +23,9 @@ use support::{int_pair, two_int_columns};
 async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let root: &std::path::Path = fs.directory();
-  let table_id: u32 = 75;
+  let data_line_id: DataLineId = DataLineId::new(75);
   let original: RowVersionRef = RowVersionRef {
-    table_id,
+    data_line_id,
     segment: SegmentIndex(0),
     tuple_index: 0,
   };
@@ -57,7 +57,7 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
     .await?;
     let mut table: PhysicalTable = PhysicalTable::create(
       root,
-      table_id,
+      data_line_id,
       LineOptions {
         segment_size_bytes: 1024,
         ..LineOptions::default()
@@ -79,7 +79,7 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 1024, fs.clone())?);
   let mut wal: Wal = Wal::open_for_database(cache.clone()).await?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
-  let table: PhysicalTable = PhysicalTable::open(root, table_id, cache).await?;
+  let table: PhysicalTable = PhysicalTable::open(root, data_line_id, cache).await?;
   let columns: Vec<ColumnType> = TableSchema::decode_columns(&fs.read(table.structure_path())?)?;
   let schema: TableSchema<'_> = TableSchema::new(&columns);
   let order: ByteOrder = table.line().metadata().data_byte_order;
@@ -111,7 +111,7 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   drop(db);
 
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 1024, fs.clone())?);
-  let table: PhysicalTable = PhysicalTable::open(root, table_id, cache.clone()).await?;
+  let table: PhysicalTable = PhysicalTable::open(root, data_line_id, cache.clone()).await?;
   let (old_header, old_body): (RowVersionHeader, Vec<u8>) = table.read(original).await?;
   let (new_header, new_body): (RowVersionHeader, Vec<u8>) = table.read(replacement).await?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
@@ -200,7 +200,7 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
   let mut table: PhysicalTable = PhysicalTable::create(
     root,
-    75,
+    DataLineId::new(75),
     LineOptions {
       segment_size_bytes: 1024,
       ..LineOptions::default()
@@ -232,8 +232,9 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   //
   //
   let hidden_before_cleanup: Option<Vec<u8>> = operation.read_row(snapshot, obsolete).await?;
-  let declined: io::Result<()> = db.maintain_transaction_ids(|_: &[u32]| Ok(false)).await;
-  db.maintain_transaction_ids(|ids: &[u32]| Ok(ids == [75])).await?;
+  let declined: io::Result<()> = db.maintain_transaction_ids(|_: &[DataLineId]| Ok(false)).await;
+  db.maintain_transaction_ids(|ids: &[DataLineId]| Ok(ids == [DataLineId::new(75)]))
+    .await?;
   let visible: Option<Vec<u8>> = operation.read_row(snapshot, address).await?;
   let revoked: io::Result<Option<Vec<u8>>> = old_operation.read_row(old_snapshot, address).await;
   let revoked_transaction: io::Result<SnapshotId> = old_operation.create_snapshot().await;
@@ -242,7 +243,7 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   operation.commit_transaction().await?;
 
   operation.begin_transaction()?;
-  let new: RowVersionRef = operation.insert_row(75, b"new").await?;
+  let new: RowVersionRef = operation.insert_row(DataLineId::new(75), b"new").await?;
   let reused: Option<TransactionShortId> = operation.transaction_id();
   operation.commit_transaction().await?;
   operation.begin_transaction()?;
@@ -250,7 +251,7 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   let hidden_after_reuse: Option<Vec<u8>> = operation.read_row(later, obsolete).await?;
 
   let state: async_lock::MutexGuard<'_, crate::manager::DatabaseState> = db.state.lock().await;
-  let (header, _): (RowVersionHeader, Vec<u8>) = state.tables[&75].read(address).await?;
+  let (header, _): (RowVersionHeader, Vec<u8>) = state.tables[&DataLineId::new(75)].read(address).await?;
   let overlapping: bool = state.transactions.overlapping();
   let epoch: u32 = state.transactions.epoch();
   //
@@ -281,7 +282,7 @@ async fn preserves_snapshot_after_commit_and_hides_rolled_back_versions() -> io:
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 8192, fs.clone())?);
   let store: TransactionStore = TransactionStore::create(cache.clone(), TransactionOptions::default()).await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(store));
-  db.register_table(PhysicalTable::create(root, 75, LineOptions::default(), cache).await?)
+  db.register_table(PhysicalTable::create(root, DataLineId::new(75), LineOptions::default(), cache).await?)
     .await?;
 
   let manager: OperationContextManager = OperationContextManager::default();
@@ -290,7 +291,7 @@ async fn preserves_snapshot_after_commit_and_hides_rolled_back_versions() -> io:
   let mut write: OperationContextGuard<'_> = writer.lock().await;
   let mut read: OperationContextGuard<'_> = reader.lock().await;
   write.begin_transaction()?;
-  let old: RowVersionRef = write.insert_row(75, b"old").await?;
+  let old: RowVersionRef = write.insert_row(DataLineId::new(75), b"old").await?;
   write.commit_transaction().await?;
 
   //

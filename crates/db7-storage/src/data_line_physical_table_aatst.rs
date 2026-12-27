@@ -6,12 +6,13 @@ use db7_fs::MemoryFileSystem;
 
 use super::*;
 
-/// Проверяет очистку слота, сохранение соседних адресов и чтение заголовков в порядке байтов линии.
+/// Проверяет линию с ID 0, очистку слота, сохранение соседних адресов и чтение заголовков в порядке байтов линии.
 #[tokio::test]
 async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Result<()> {
+  let data_line_id: DataLineId = DataLineId::new(0);
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 8192, fs.clone())?);
-  let table: PhysicalTable = PhysicalTable::create(fs.directory(), 75, LineOptions::default(), cache.clone()).await?;
+  let table: PhysicalTable = PhysicalTable::create(fs.directory(), data_line_id, LineOptions::default(), cache.clone()).await?;
   drop(table);
 
   let order: ByteOrder = if ByteOrder::NATIVE == ByteOrder::LittleEndian {
@@ -19,12 +20,12 @@ async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Res
   } else {
     ByteOrder::LittleEndian
   };
-  let meta: Box<dyn StorageFile> = fs.open(&fs.directory().join("75.meta"), FileMode::Write)?;
+  let meta: Box<dyn StorageFile> = fs.open(&fs.directory().join("0.meta"), FileMode::Write)?;
   meta.write_all_at(10, &[order as u8])?;
   drop(meta);
 
   let creator: TransactionShortId = TransactionShortId::new(0x0102_0304).unwrap();
-  let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), 75, cache.clone()).await?;
+  let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), data_line_id, cache.clone()).await?;
   let removed: RowVersionRef = table.append(creator, b"obsolete").await?;
   let neighbor: RowVersionRef = table.append(creator, b"neighbor").await?;
 
@@ -35,7 +36,7 @@ async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Res
   table.flush().await?;
   drop(table);
 
-  let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), 75, cache.clone()).await?;
+  let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), data_line_id, cache.clone()).await?;
   let empty: Option<(RowVersionHeader, Vec<u8>)> = table.read_slot(removed).await?;
   let (mut header, body): (RowVersionHeader, Vec<u8>) = table.read(neighbor).await?;
   header.invalidated_by_transaction_id = TransactionShortId::new(0x1112_1314);
@@ -43,7 +44,7 @@ async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Res
   table.flush().await?;
   drop(table);
 
-  let table: PhysicalTable = PhysicalTable::open(fs.directory(), 75, cache).await?;
+  let table: PhysicalTable = PhysicalTable::open(fs.directory(), data_line_id, cache).await?;
   let (updated, _): (RowVersionHeader, Vec<u8>) = table.read(neighbor).await?;
   let stored: [u8; 8] = table
     .read_segment(Data, neighbor.segment, |segment: Segment<'_>| {
@@ -54,6 +55,7 @@ async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Res
   //
 
   assert_eq!(empty, None);
+  assert_eq!(neighbor.data_line_id, data_line_id);
   assert_eq!(neighbor.tuple_index, 1);
   assert_eq!(appended.tuple_index, 2);
   assert_eq!(body, b"neighbor");

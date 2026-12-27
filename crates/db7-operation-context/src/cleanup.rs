@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeSet, io};
 
-use db7_storage::{RowVersionHeader, RowVersionRef, SegmentIndex};
+use db7_storage::{DataLineId, RowVersionHeader, RowVersionRef, SegmentIndex};
 use db7_tr::{TransactionShortId, TransactionState, TransactionStore};
 
 use crate::{
@@ -18,7 +18,7 @@ impl OperationDatabase {
   /// Перед сменой режима `confirm_complete_catalog` проверяет, что открыты все таблицы с версиями
   /// и вне реестра БД отсутствуют потребители коротких ID. Вызывается под барьером изменений.
   /// Возвращает ошибку, если переход пока заблокирован.
-  pub async fn maintain_transaction_ids(&self, confirm_complete_catalog: impl FnOnce(&[u32]) -> io::Result<bool>) -> io::Result<()> {
+  pub async fn maintain_transaction_ids(&self, confirm_complete_catalog: impl FnOnce(&[DataLineId]) -> io::Result<bool>) -> io::Result<()> {
     let mut state: async_lock::MutexGuard<'_, DatabaseState> = self.state.lock().await;
     let overlapping: bool = state.transactions.overlapping();
     let next: Option<TransactionShortId> = state.transactions.next_short_id();
@@ -31,7 +31,7 @@ impl OperationDatabase {
       return Ok(());
     }
     if boundary {
-      let registered: Vec<u32> = state.tables.keys().copied().collect();
+      let registered: Vec<DataLineId> = state.tables.keys().copied().collect();
       if !confirm_complete_catalog(&registered)? {
         return Err(io::Error::other("transaction rollover requires a complete catalog"));
       }
@@ -104,7 +104,7 @@ async fn clean_tables(state: &mut DatabaseState, overlapping: bool) -> io::Resul
           continue;
         };
         let address: RowVersionRef = RowVersionRef {
-          table_id: table.id(),
+          data_line_id: table.id(),
           segment,
           tuple_index,
         };

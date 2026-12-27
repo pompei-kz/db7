@@ -7,7 +7,7 @@ use std::io;
 use db7_common::ByteOrder;
 use db7_tr::TransactionShortId;
 
-use crate::SegmentIndex;
+use crate::{DataLineId, SegmentIndex};
 
 /// Размер транзакционного заголовка в байтах.
 #[expect(non_upper_case_globals, reason = "keeps the type name in the size constant")]
@@ -22,7 +22,7 @@ const _: () = assert!(size_of::<Option<TransactionShortId>>() == 4);
 pub struct RowVersionRef {
 
   /// Идентификатор линии физической таблицы.
-  pub table_id: u32,
+  pub data_line_id: DataLineId,
 
   /// Индекс сегмента в наборе DATA.
   pub segment: SegmentIndex,

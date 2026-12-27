@@ -11,7 +11,7 @@ use std::{
 use async_lock::Mutex as AsyncMutex;
 use db7_database::Database;
 use db7_segment_cache_mirror::SegmentCacheMirror;
-use db7_storage::PhysicalTable;
+use db7_storage::{DataLineId, PhysicalTable};
 use db7_tr::{TransactionShortId, TransactionStore};
 
 use crate::{OperationContext, OperationContextGuard, OperationContextHandle, OperationContextId, Snapshot, SnapshotId};
@@ -35,7 +35,7 @@ pub(crate) struct DatabaseState {
   pub(crate) transactions: TransactionStore,
 
   /// Открытые таблицы с заголовками версий.
-  pub(crate) tables: BTreeMap<u32, PhysicalTable>,
+  pub(crate) tables: BTreeMap<DataLineId, PhysicalTable>,
 
   /// Активные корневые транзакции и их операционные.
   pub(crate) roots: BTreeMap<TransactionShortId, OperationContextId>,
@@ -80,7 +80,7 @@ impl OperationDatabase {
       return Err(io::Error::new(io::ErrorKind::InvalidInput, "table uses another segment cache"));
     }
     let mut state: async_lock::MutexGuard<'_, DatabaseState> = self.state.lock().await;
-    let entry: std::collections::btree_map::Entry<'_, u32, PhysicalTable> = state.tables.entry(table.id());
+    let entry: std::collections::btree_map::Entry<'_, DataLineId, PhysicalTable> = state.tables.entry(table.id());
     if let std::collections::btree_map::Entry::Vacant(entry) = entry {
       entry.insert(table);
       Ok(())

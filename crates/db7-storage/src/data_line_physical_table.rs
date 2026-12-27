@@ -13,8 +13,8 @@ use db7_fs::{FileMode, FileSystem, StorageFile};
 use db7_tr::TransactionShortId;
 
 use crate::{
-  DataLine, DataLineLayout, LineOptions, PhysicalTableSegmentSet::Data, RowVersionHeader, RowVersionRef, Segment, SegmentCacheMirror,
-  SegmentIndex, aa_row_version::RowVersionHeader_SIZE_BYTES,
+  DataLine, DataLineId, DataLineLayout, LineOptions, PhysicalTableSegmentSet::Data, RowVersionHeader, RowVersionRef, Segment,
+  SegmentCacheMirror, SegmentIndex, aa_row_version::RowVersionHeader_SIZE_BYTES,
 };
 
 const VERSION_MARKER: &[u8] = b"DB7V\x02";
@@ -42,7 +42,7 @@ impl DataLineLayout for PhysicalTableLayout {
   const SEGMENT_HEADER_SIZE_BYTES: u16 = 12;
   const SEGMENT_SETS: &'static [PhysicalTableSegmentSet] = &[PhysicalTableSegmentSet::Data, PhysicalTableSegmentSet::Appendix];
 
-  fn file_prefix(id: u32, set: Self::SegmentSet) -> String {
+  fn file_prefix(id: DataLineId, set: Self::SegmentSet) -> String {
     match set {
       PhysicalTableSegmentSet::Data => format!("{id}."),
       PhysicalTableSegmentSet::Appendix => format!("{id}.appendix."),
@@ -55,7 +55,7 @@ impl DataLineLayout for PhysicalTableLayout {
 pub struct PhysicalTable {
 
   /// Идентификатор физической линии и таблицы.
-  id: u32,
+  id: DataLineId,
 
   /// Кортежи набора DATA содержат транзакционные заголовки.
   versioned: bool,
@@ -66,7 +66,12 @@ pub struct PhysicalTable {
 
 impl PhysicalTable {
   /// Создаёт физическую таблицу с заголовками версий кортежей.
-  pub async fn create(directory: impl AsRef<Path>, id: u32, options: LineOptions, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
+  pub async fn create(
+    directory: impl AsRef<Path>,
+    id: DataLineId,
+    options: LineOptions,
+    cache: Arc<SegmentCacheMirror>,
+  ) -> io::Result<Self> {
     let line: DataLine<PhysicalTableLayout> = DataLine::create(directory, id, options, cache.clone()).await?;
     let path: PathBuf = line.structure_path().with_extension("versions");
     let fs: Arc<dyn FileSystem> = cache.file_system().clone();
@@ -83,7 +88,7 @@ impl PhysicalTable {
   /// Открывает существующую физическую таблицу монопольно, проверяет её тип и списки свободных сегментов.
   /// Определяет наличие заголовков версий по маркеру формата.
   /// Условия и ошибки описаны в [`DataLine::open`].
-  pub async fn open(directory: impl AsRef<Path>, id: u32, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
+  pub async fn open(directory: impl AsRef<Path>, id: DataLineId, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
     let line: DataLine<PhysicalTableLayout> = DataLine::open(directory, id, cache.clone()).await?;
     let path: PathBuf = line.structure_path().with_extension("versions");
     let fs: Arc<dyn FileSystem> = cache.file_system().clone();
@@ -105,7 +110,7 @@ impl PhysicalTable {
   }
 
   /// Возвращает идентификатор таблицы, равный идентификатору физической линии.
-  pub fn id(&self) -> u32 {
+  pub fn id(&self) -> DataLineId {
     self.id
   }
 
@@ -213,7 +218,7 @@ impl PhysicalTable {
     }
     self.write_tuples(Data, segment, &slices).await?;
     Ok(RowVersionRef {
-      table_id: self.id,
+      data_line_id: self.id,
       segment,
       tuple_index: slices.len() - 1,
     })
@@ -276,7 +281,7 @@ impl PhysicalTable {
 
   fn check_address(&self, address: RowVersionRef) -> io::Result<()> {
     self.check_row_versions()?;
-    if address.table_id != self.id {
+    if address.data_line_id != self.id {
       return Err(io::Error::new(io::ErrorKind::InvalidInput, "row belongs to another table"));
     }
     Ok(())

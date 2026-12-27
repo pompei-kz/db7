@@ -15,7 +15,7 @@ use db7_fs::{FileMode, FileSystem, StorageFile};
 use db7_segment_cache_mirror::{Pin, SegmentCacheMirror, SegmentKey};
 
 use crate::{
-  DataLineLayout, DataLineMeta, LineOptions, Segment, SegmentHeader, SegmentIndex, SegmentState,
+  DataLineId, DataLineLayout, DataLineMeta, LineOptions, Segment, SegmentHeader, SegmentIndex, SegmentState,
   free_list::{self, SetState},
   segment::{self, HEADER_FIELDS, NO_SEGMENT, bad_input, decode_index, encode_index, index_width, invalid},
 };
@@ -34,7 +34,7 @@ pub struct DataLine<L: DataLineLayout> {
   directory: PathBuf,
 
   /// Идентификатор линии и префикс имён её файлов.
-  id: u32,
+  id: DataLineId,
 
   /// Общий заголовок метаданных с параметрами сегментов.
   meta: DataLineMeta,
@@ -166,7 +166,12 @@ impl<L: DataLineLayout> DataLine<L> {
 
   /// Возвращает ошибку, если параметры или размер кеша недопустимы, файлы линии уже существуют
   /// либо запись не удалась.
-  pub async fn create(directory: impl AsRef<Path>, id: u32, options: LineOptions, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
+  pub async fn create(
+    directory: impl AsRef<Path>,
+    id: DataLineId,
+    options: LineOptions,
+    cache: Arc<SegmentCacheMirror>,
+  ) -> io::Result<Self> {
     let directory: PathBuf = directory.as_ref().to_path_buf();
     let meta: DataLineMeta = DataLineMeta {
       struct_type: L::STRUCT_TYPE,
@@ -207,7 +212,7 @@ impl<L: DataLineLayout> DataLine<L> {
   ///
   /// Возвращает ошибку, если каталог находится вне корня БД, линия уже открыта, размер кеша меньше сегмента
   /// или файлы отсутствуют либо повреждены.
-  pub async fn open(directory: impl AsRef<Path>, id: u32, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
+  pub async fn open(directory: impl AsRef<Path>, id: DataLineId, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
     let directory: PathBuf = directory.as_ref().to_path_buf();
     let file_system: Arc<dyn FileSystem> = cache.file_system().clone();
     let database_root: PathBuf = cache.database_root().to_path_buf();
@@ -234,7 +239,7 @@ impl<L: DataLineLayout> DataLine<L> {
     Ok(line)
   }
 
-  fn new(directory: PathBuf, id: u32, meta: DataLineMeta, lease: Box<dyn StorageFile>, cache: Arc<SegmentCacheMirror>) -> Self {
+  fn new(directory: PathBuf, id: DataLineId, meta: DataLineMeta, lease: Box<dyn StorageFile>, cache: Arc<SegmentCacheMirror>) -> Self {
     let cache_line: u64 = cache.register_line();
     Self {
       directory,
@@ -419,7 +424,7 @@ impl<L: DataLineLayout> DataLine<L> {
     self.recovery_needed = true;
     self.cache.flush_line(self.cache_line).await?;
     let directory: PathBuf = self.cache.database_root().join(&self.directory);
-    let id: u32 = self.id;
+    let id: DataLineId = self.id;
     let meta: DataLineMeta = self.meta;
     let file_system: Arc<dyn FileSystem> = self.cache.file_system().clone();
     let sets: Vec<SetState> = self
@@ -541,7 +546,7 @@ fn write_head_bytes(file: &dyn StorageFile, position: usize, head: Option<Segmen
   file.write_all_at(head_offset(position), bytemuck::bytes_of(&encode_index(head).to_le()))
 }
 
-fn validate_layout<L: DataLineLayout>(id: u32) -> io::Result<()> {
+fn validate_layout<L: DataLineLayout>(id: DataLineId) -> io::Result<()> {
   let mut prefixes: Vec<String> = Vec::new();
   for &set in L::SEGMENT_SETS {
     let prefix: String = L::file_prefix(id, set);
