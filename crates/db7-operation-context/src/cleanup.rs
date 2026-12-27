@@ -99,7 +99,7 @@ async fn clean_tables(state: &mut DatabaseState, overlapping: bool) -> io::Resul
   for table in state.tables.values_mut() {
     for index in 0..table.segment_count()? {
       let segment: SegmentIndex = SegmentIndex(index);
-      for (tuple, original) in table.headers(segment).await?.into_iter().enumerate() {
+      for (tuple_index, original) in table.headers(segment).await?.into_iter().enumerate() {
         let mut header: RowVersionHeader = original;
         if let Some(creator) = TransactionShortId::new(header.created_by_transaction_id)
           && !header.created_by_transaction_id_frozen
@@ -136,7 +136,7 @@ async fn clean_tables(state: &mut DatabaseState, overlapping: bool) -> io::Resul
               RowVersionRef {
                 table_id: table.id(),
                 segment,
-                tuple,
+                tuple_index,
               },
               header,
             )

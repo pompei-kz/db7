@@ -27,10 +27,13 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   let original: RowVersionRef = RowVersionRef {
     table_id,
     segment: SegmentIndex(0),
-    tuple: 0,
+    tuple_index: 0,
   };
 
-  let second: RowVersionRef = RowVersionRef { tuple: 1, ..original };
+  let second: RowVersionRef = RowVersionRef {
+    tuple_index: 1,
+    ..original
+  };
 
   // Подготовка 1. Создаём WAL, структуру таблицы и две исходные строки в файловой системе ОЗУ.
   {

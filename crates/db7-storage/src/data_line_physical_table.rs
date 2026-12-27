@@ -166,7 +166,7 @@ impl PhysicalTable {
     self.check_address(address)?;
     self
       .read_segment(Data, address.segment, |segment: Segment<'_>| {
-        let bytes: &[u8] = segment.tuple(address.tuple).ok_or_else(|| invalid("unknown row version"))?;
+        let bytes: &[u8] = segment.tuple(address.tuple_index).ok_or_else(|| invalid("unknown row version"))?;
         Ok((RowVersionHeader::decode(bytes)?, bytes[HEADER_BYTES..].to_vec()))
       })
       .await?
@@ -196,7 +196,7 @@ impl PhysicalTable {
     Ok(RowVersionRef {
       table_id: self.id,
       segment,
-      tuple: slices.len() - 1,
+      tuple_index: slices.len() - 1,
     })
   }
 
@@ -204,7 +204,7 @@ impl PhysicalTable {
   pub async fn write_header(&mut self, address: RowVersionRef, header: RowVersionHeader) -> io::Result<()> {
     self.check_address(address)?;
     let mut tuples: Vec<Vec<u8>> = self.tuples(address.segment).await?;
-    let tuple: &mut Vec<u8> = tuples.get_mut(address.tuple).ok_or_else(|| invalid("unknown row version"))?;
+    let tuple: &mut Vec<u8> = tuples.get_mut(address.tuple_index).ok_or_else(|| invalid("unknown row version"))?;
     RowVersionHeader::decode(tuple)?;
     header.write(tuple);
     RowVersionHeader::decode(tuple)?;

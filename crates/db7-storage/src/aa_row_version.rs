@@ -21,7 +21,7 @@ pub struct RowVersionRef {
   pub segment: SegmentIndex,
 
   /// Индекс кортежа в сегменте.
-  pub tuple: usize,
+  pub tuple_index: usize,
 }
 
 /// Поля транзакционного заголовка кортежа.
