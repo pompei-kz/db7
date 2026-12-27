@@ -6,5 +6,5 @@ mod aa_wal;
 mod wal;
 mod wal_meta;
 
-pub use aa_wal::{WalMeta, WalOptions, WalRecord, WalRecordRef};
+pub use aa_wal::{WalMeta, WalOptions, WalRecord, WalRecordRef_DATA};
 pub use wal::Wal;

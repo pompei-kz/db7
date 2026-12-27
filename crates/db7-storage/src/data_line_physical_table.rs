@@ -13,7 +13,7 @@ use db7_fs::{FileMode, FileSystem, StorageFile};
 use db7_tr::TransactionShortId;
 
 use crate::{
-  DataLine, DataLineId, DataLineLayout, LineOptions, PhysicalTableSegmentSet::Data, RowVersionHeader, RowVersionRef, Segment,
+  DataLine, DataLineId, DataLineLayout, LineOptions, PhysicalTableSegmentSet::Data, RowVersionHeader_DATA, RowVersionRef, Segment,
   SegmentCacheMirror, SegmentIndex, aa_row_version::RowVersionHeader_SIZE_BYTES,
 };
 
@@ -170,12 +170,12 @@ impl PhysicalTable {
   }
 
   /// Читает заголовок и тело версии по её адресу.
-  pub async fn read(&self, address: RowVersionRef) -> io::Result<(RowVersionHeader, Vec<u8>)> {
+  pub async fn read(&self, address: RowVersionRef) -> io::Result<(RowVersionHeader_DATA, Vec<u8>)> {
     self.read_slot(address).await?.ok_or_else(|| invalid("row version slot is empty"))
   }
 
   /// Читает версию по адресу. Пустой слот возвращает `None`.
-  pub async fn read_slot(&self, address: RowVersionRef) -> io::Result<Option<(RowVersionHeader, Vec<u8>)>> {
+  pub async fn read_slot(&self, address: RowVersionRef) -> io::Result<Option<(RowVersionHeader_DATA, Vec<u8>)>> {
     self.check_address(address)?;
     let order: ByteOrder = self.line.metadata().data_byte_order;
     self
@@ -187,7 +187,7 @@ impl PhysicalTable {
           .tuple(address.tuple_index)
           .map(|bytes: &[u8]| {
             Ok((
-              RowVersionHeader::decode(bytes, order)?,
+              RowVersionHeader_DATA::decode(bytes, order)?,
               bytes[RowVersionHeader_SIZE_BYTES..].to_vec(),
             ))
           })
@@ -201,7 +201,7 @@ impl PhysicalTable {
     self.check_row_versions()?;
     let meta: crate::DataLineMeta = self.line.metadata();
     let mut bytes: Vec<u8> = vec![0; RowVersionHeader_SIZE_BYTES];
-    RowVersionHeader::new(creator).write(&mut bytes, meta.data_byte_order);
+    RowVersionHeader_DATA::new(creator).write(&mut bytes, meta.data_byte_order);
     bytes.extend_from_slice(body);
     let size: usize = meta.segment_size_bytes as usize;
     let header: usize = meta.segment_header_size_bytes as usize;
@@ -225,20 +225,20 @@ impl PhysicalTable {
   }
 
   /// Обновляет заголовок версии по неизменному адресу.
-  pub async fn write_header(&mut self, address: RowVersionRef, header: RowVersionHeader) -> io::Result<()> {
+  pub async fn write_header(&mut self, address: RowVersionRef, header: RowVersionHeader_DATA) -> io::Result<()> {
     self.check_address(address)?;
     let mut tuples: Vec<Vec<u8>> = self.tuples(address.segment).await?;
     let tuple: &mut Vec<u8> = tuples.get_mut(address.tuple_index).ok_or_else(|| invalid("unknown row version"))?;
     let order: ByteOrder = self.line.metadata().data_byte_order;
-    RowVersionHeader::decode(tuple, order)?;
+    RowVersionHeader_DATA::decode(tuple, order)?;
     header.write(tuple, order);
-    RowVersionHeader::decode(tuple, order)?;
+    RowVersionHeader_DATA::decode(tuple, order)?;
     let slices: Vec<&[u8]> = tuples.iter().map(Vec::as_slice).collect();
     self.write_tuples(Data, address.segment, &slices).await
   }
 
   /// Возвращает заголовки одного сегмента для очистки.
-  pub async fn headers(&self, index: SegmentIndex) -> io::Result<Vec<Option<RowVersionHeader>>> {
+  pub async fn headers(&self, index: SegmentIndex) -> io::Result<Vec<Option<RowVersionHeader_DATA>>> {
     self.check_row_versions()?;
     let order: ByteOrder = self.line.metadata().data_byte_order;
     self
@@ -247,7 +247,7 @@ impl PhysicalTable {
           .map(|index: usize| {
             segment
               .tuple(index)
-              .map(|bytes: &[u8]| RowVersionHeader::decode(bytes, order))
+              .map(|bytes: &[u8]| RowVersionHeader_DATA::decode(bytes, order))
               .transpose()
           })
           .collect()

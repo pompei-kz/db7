@@ -7,19 +7,20 @@ use std::io;
 use db7_common::{ByteOrder, crc32};
 use db7_fs::StorageFile;
 
-use crate::{WalMeta, WalOptions, WalRecordRef, aa_wal::invalid};
+use crate::{WalMeta, WalOptions, WalRecordRef_DATA, aa_wal::invalid};
 
-const SLOT_BYTES: usize = size_of::<WalMetaRecord>();
+const SLOT_BYTES: usize = size_of::<WalMetaRecord_DATA>();
 const _: () = assert!(SLOT_BYTES == 50);
 const SLOT_STRIDE: u64 = 4096;
 #[cfg(test)]
-const DATA_BYTES: usize = size_of::<WalMetaPayload>();
+const DATA_BYTES: usize = size_of::<WalMetaPayload_DATA>();
 
 /// Поля метаданных журнала, покрываемые контрольной суммой.
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-struct WalMetaPayload {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct WalMetaPayload_DATA {
 
   /// Сигнатура и версия формата.
   header: [u8; 5],
@@ -34,10 +35,10 @@ struct WalMetaPayload {
   segments_per_file: u32,
 
   /// Позиция начала повтора.
-  redo: WalRecordRef,
+  redo: WalRecordRef_DATA,
 
   /// Подтверждённая граница.
-  durable_end: WalRecordRef,
+  durable_end: WalRecordRef_DATA,
 
   /// Номер поколения.
   generation: u64,
@@ -47,16 +48,17 @@ struct WalMetaPayload {
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-struct WalMetaRecord {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct WalMetaRecord_DATA {
 
   /// Содержимое копии.
-  payload: WalMetaPayload,
+  payload: WalMetaPayload_DATA,
 
   /// CRC содержимого.
   checksum: u32,
 }
 
-impl WalMetaPayload {
+impl WalMetaPayload_DATA {
   fn convert(self, order: ByteOrder) -> Self {
     let Self {
       header,
@@ -81,7 +83,7 @@ impl WalMetaPayload {
 
 pub(crate) fn store(file: &dyn StorageFile, meta: WalMeta) -> io::Result<()> {
   let order: ByteOrder = meta.options.byte_order;
-  let payload: WalMetaPayload = WalMetaPayload {
+  let payload: WalMetaPayload_DATA = WalMetaPayload_DATA {
     header: *b"DB7W\x01",
     byte_order: order as u8,
     segment_size: meta.options.segment_size_bytes,
@@ -91,7 +93,7 @@ pub(crate) fn store(file: &dyn StorageFile, meta: WalMeta) -> io::Result<()> {
     generation: meta.generation,
   }
   .convert(order);
-  let record: WalMetaRecord = WalMetaRecord {
+  let record: WalMetaRecord_DATA = WalMetaRecord_DATA {
     payload,
     checksum: order.convert_u32(crc32(bytemuck::bytes_of(&payload))),
   };
@@ -116,8 +118,8 @@ fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<WalMeta>> {
     Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
     Err(error) => return Err(error),
   }
-  let record: WalMetaRecord = bytemuck::pod_read_unaligned(&bytes);
-  let raw: WalMetaPayload = record.payload;
+  let record: WalMetaRecord_DATA = bytemuck::pod_read_unaligned(&bytes);
+  let raw: WalMetaPayload_DATA = record.payload;
   if raw.header != *b"DB7W\x01" {
     return Ok(None);
   }
@@ -127,7 +129,7 @@ fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<WalMeta>> {
   if order.convert_u32(record.checksum) != crc32(bytemuck::bytes_of(&raw)) {
     return Ok(None);
   }
-  let payload: WalMetaPayload = raw.convert(order);
+  let payload: WalMetaPayload_DATA = raw.convert(order);
   let meta: WalMeta = WalMeta {
     options: WalOptions {
       byte_order: order,

@@ -6,9 +6,9 @@ use std::io;
 
 use db7_common::ByteOrder;
 
-pub(crate) const HEADER_BYTES: usize = size_of::<WalRecordHeader>();
+pub(crate) const HEADER_BYTES: usize = size_of::<WalRecordHeader_DATA>();
 const _: () = assert!(HEADER_BYTES == 6);
-const _: () = assert!(size_of::<WalRecordRef>() == 12);
+const _: () = assert!(size_of::<WalRecordRef_DATA>() == 12);
 
 /// Параметры создаваемого журнала. После создания журнала они фиксированы.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +48,8 @@ impl WalOptions {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C, packed)]
 #[rustfmt::skip]
-pub struct WalRecordRef {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+pub struct WalRecordRef_DATA {
 
   /// Индекс сегмента в журнале.
   pub segment_index: u64,
@@ -57,7 +58,7 @@ pub struct WalRecordRef {
   pub offset_in_segment: u32,
 }
 
-impl WalRecordRef {
+impl WalRecordRef_DATA {
   pub(crate) fn convert(self, order: ByteOrder) -> Self {
     let Self {
       segment_index,
@@ -91,10 +92,10 @@ pub struct WalMeta {
   pub options: WalOptions,
 
   /// Позиция, с которой требуется начать повтор.
-  pub redo: WalRecordRef,
+  pub redo: WalRecordRef_DATA,
 
   /// Граница подтверждённых записей. Эта позиция исключается при чтении.
-  pub durable_end: WalRecordRef,
+  pub durable_end: WalRecordRef_DATA,
 
   /// Номер поколения сохранённой копии метаданных.
   pub generation: u64,
@@ -113,7 +114,8 @@ pub enum WalRecord {
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-pub(crate) struct WalRecordHeader {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+pub(crate) struct WalRecordHeader_DATA {
 
   /// Размер заголовка и тела в байтах.
   pub(crate) length_bytes: u32,
@@ -122,7 +124,7 @@ pub(crate) struct WalRecordHeader {
   pub(crate) record_type: u16,
 }
 
-impl WalRecordHeader {
+impl WalRecordHeader_DATA {
   fn convert(self, order: ByteOrder) -> Self {
     let Self { length_bytes, record_type }: Self = self;
     Self {

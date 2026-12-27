@@ -9,14 +9,15 @@ use db7_fs::StorageFile;
 
 const ORDER: ByteOrder = ByteOrder::LittleEndian;
 const STRIDE: u64 = 4096;
-const SLOT_BYTES: usize = size_of::<CursorRecord>();
+const SLOT_BYTES: usize = size_of::<CursorRecord_DATA>();
 const _: () = assert!(SLOT_BYTES == 25);
 
 /// Поля копии курсора, покрываемые контрольной суммой.
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-struct CursorPayload {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct CursorPayload_DATA {
 
   /// Сигнатура копии.
   magic: [u8; 4],
@@ -38,16 +39,17 @@ struct CursorPayload {
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-struct CursorRecord {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct CursorRecord_DATA {
 
   /// Данные курсора.
-  payload: CursorPayload,
+  payload: CursorPayload_DATA,
 
   /// CRC данных в файловом порядке.
   checksum: u32,
 }
 
-impl CursorPayload {
+impl CursorPayload_DATA {
   fn convert(self) -> Self {
     let Self {
       magic,
@@ -95,12 +97,12 @@ impl TransactionCursor {
         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => continue,
         Err(error) => return Err(error),
       }
-      let record: CursorRecord = bytemuck::pod_read_unaligned(&bytes);
-      let raw: CursorPayload = record.payload;
+      let record: CursorRecord_DATA = bytemuck::pod_read_unaligned(&bytes);
+      let raw: CursorPayload_DATA = record.payload;
       if raw.magic != *b"DB7E" || ORDER.convert_u32(record.checksum) != crc32(bytemuck::bytes_of(&raw)) {
         continue;
       }
-      let data: CursorPayload = raw.convert();
+      let data: CursorPayload_DATA = raw.convert();
       let cursor: Self = Self {
         generation: data.generation,
         epoch: data.epoch,
@@ -122,7 +124,7 @@ impl TransactionCursor {
 
   /// Публикует и синхронизирует выбранное поколение курсора.
   pub fn store(self, file: &dyn StorageFile) -> io::Result<()> {
-    let payload: CursorPayload = CursorPayload {
+    let payload: CursorPayload_DATA = CursorPayload_DATA {
       magic: *b"DB7E",
       generation: self.generation,
       epoch: self.epoch,
@@ -130,7 +132,7 @@ impl TransactionCursor {
       overlapping: u8::from(self.overlapping),
     }
     .convert();
-    let record: CursorRecord = CursorRecord {
+    let record: CursorRecord_DATA = CursorRecord_DATA {
       payload,
       checksum: ORDER.convert_u32(crc32(bytemuck::bytes_of(&payload))),
     };

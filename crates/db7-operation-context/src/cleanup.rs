@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeSet, io};
 
-use db7_storage::{DataLineId, RowVersionHeader, RowVersionRef, SegmentIndex};
+use db7_storage::{DataLineId, RowVersionHeader_DATA, RowVersionRef, SegmentIndex};
 use db7_tr::{TransactionShortId, TransactionState, TransactionStore};
 
 use crate::{
@@ -100,7 +100,7 @@ async fn clean_tables(state: &mut DatabaseState, overlapping: bool) -> io::Resul
     for index in 0..table.segment_count()? {
       let segment: SegmentIndex = SegmentIndex(index);
       for (tuple_index, slot) in table.headers(segment).await?.into_iter().enumerate() {
-        let Some(original): Option<RowVersionHeader> = slot else {
+        let Some(original): Option<RowVersionHeader_DATA> = slot else {
           continue;
         };
         let address: RowVersionRef = RowVersionRef {
@@ -108,7 +108,7 @@ async fn clean_tables(state: &mut DatabaseState, overlapping: bool) -> io::Resul
           segment,
           tuple_index,
         };
-        let mut header: RowVersionHeader = original;
+        let mut header: RowVersionHeader_DATA = original;
         let mut row_blocked: bool = false;
         let creator: TransactionShortId = header.created_by_transaction_id;
         if !header.flags.created_by_transaction_id_frozen() && chain_needs_retirement(&state.transactions, creator, overlapping).await? {

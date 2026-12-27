@@ -17,7 +17,8 @@ use crate::{
 #[bitfield_struct::bitfield(u8)]
 #[derive(bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-struct TransactionStateByte {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct TransactionState_FLAGS {
 
   /// Первая пара битов.
   #[bits(2)]
@@ -36,7 +37,7 @@ struct TransactionStateByte {
   fourth: u8,
 }
 
-impl TransactionStateByte {
+impl TransactionState_FLAGS {
   fn state(self, index: u32) -> TransactionState {
     TransactionState::from_bits(match index {
       0 => self.first(),
@@ -316,7 +317,7 @@ impl TransactionStore {
     let pin: Pin = self.pin(&key).await?;
     Ok(
       pin
-        .read(|bytes: &[u8]| TransactionStateByte::from_bits(bytes[offset]).state(id.short_id.get() % 4))
+        .read(|bytes: &[u8]| TransactionState_FLAGS::from_bits(bytes[offset]).state(id.short_id.get() % 4))
         .await,
     )
   }
@@ -501,7 +502,7 @@ impl TransactionStore {
     let pin: Pin = self.pin(key).await?;
     pin
       .modify(|bytes: &mut [u8]| {
-        let current: TransactionStateByte = TransactionStateByte::from_bits(bytes[offset]);
+        let current: TransactionState_FLAGS = TransactionState_FLAGS::from_bits(bytes[offset]);
         bytes[offset] = current.with_state(id.get() % 4, state).into_bits();
       })
       .await;

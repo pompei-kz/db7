@@ -10,14 +10,15 @@ use db7_fs::StorageFile;
 use crate::{TransactionOptions, TransactionShortId};
 
 const SLOT_STRIDE: u64 = 4096;
-const SLOT_BYTES: usize = size_of::<MetaRecord>();
+const SLOT_BYTES: usize = size_of::<MetaRecord_DATA>();
 const _: () = assert!(SLOT_BYTES == 33);
 
 /// Поля метаданных транзакций, покрываемые контрольной суммой.
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-struct MetaPayload {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct MetaPayload_DATA {
 
   /// Сигнатура и версия.
   header: [u8; 5],
@@ -42,16 +43,17 @@ struct MetaPayload {
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-struct MetaRecord {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct MetaRecord_DATA {
 
   /// Содержимое копии.
-  payload: MetaPayload,
+  payload: MetaPayload_DATA,
 
   /// CRC полей копии.
   checksum: u32,
 }
 
-impl MetaPayload {
+impl MetaPayload_DATA {
   fn convert(self) -> Self {
     let Self {
       header,
@@ -93,7 +95,7 @@ pub(crate) struct TransactionMeta {
 }
 
 pub(crate) fn store(file: &dyn StorageFile, meta: TransactionMeta) -> io::Result<()> {
-  let payload: MetaPayload = MetaPayload {
+  let payload: MetaPayload_DATA = MetaPayload_DATA {
     header: *HEADER,
     segment_size_bytes: meta.options.segment_size_bytes,
     segment_count_in_file: meta.options.segment_count_in_file,
@@ -102,7 +104,7 @@ pub(crate) fn store(file: &dyn StorageFile, meta: TransactionMeta) -> io::Result
     generation: meta.generation,
   }
   .convert();
-  let record: MetaRecord = MetaRecord {
+  let record: MetaRecord_DATA = MetaRecord_DATA {
     payload,
     checksum: ORDER.convert_u32(crc32(bytemuck::bytes_of(&payload))),
   };
@@ -127,9 +129,9 @@ fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<Transaction
     Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
     Err(error) => return Err(error),
   }
-  let record: MetaRecord = bytemuck::pod_read_unaligned(&bytes);
-  let raw: MetaPayload = record.payload;
-  let data: MetaPayload = raw.convert();
+  let record: MetaRecord_DATA = bytemuck::pod_read_unaligned(&bytes);
+  let raw: MetaPayload_DATA = record.payload;
+  let data: MetaPayload_DATA = raw.convert();
   if &data.header != HEADER || data.generation % 2 != slot || ORDER.convert_u32(record.checksum) != crc32(bytemuck::bytes_of(&raw)) {
     return Ok(None);
   }

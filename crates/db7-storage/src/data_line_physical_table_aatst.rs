@@ -37,15 +37,15 @@ async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Res
   drop(table);
 
   let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), data_line_id, cache.clone()).await?;
-  let empty: Option<(RowVersionHeader, Vec<u8>)> = table.read_slot(removed).await?;
-  let (mut header, body): (RowVersionHeader, Vec<u8>) = table.read(neighbor).await?;
+  let empty: Option<(RowVersionHeader_DATA, Vec<u8>)> = table.read_slot(removed).await?;
+  let (mut header, body): (RowVersionHeader_DATA, Vec<u8>) = table.read(neighbor).await?;
   header.invalidated_by_transaction_id = TransactionShortId::new(0x1112_1314);
   table.write_header(neighbor, header).await?;
   table.flush().await?;
   drop(table);
 
   let table: PhysicalTable = PhysicalTable::open(fs.directory(), data_line_id, cache).await?;
-  let (updated, _): (RowVersionHeader, Vec<u8>) = table.read(neighbor).await?;
+  let (updated, _): (RowVersionHeader_DATA, Vec<u8>) = table.read(neighbor).await?;
   let stored: [u8; 8] = table
     .read_segment(Data, neighbor.segment, |segment: Segment<'_>| {
       segment.tuple(neighbor.tuple_index).unwrap()[..8].try_into().unwrap()

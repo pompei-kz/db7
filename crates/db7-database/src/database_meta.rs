@@ -8,14 +8,15 @@ use db7_fs::{FileMode, FileSystem, StorageFile};
 
 const HEADER: &[u8; 5] = b"DB7D\x01";
 const FIELD_BYTES: usize = 16;
-const META_BYTES: usize = size_of::<DatabaseMetaRecord>();
+const META_BYTES: usize = size_of::<DatabaseMetaRecord_DATA>();
 const _: () = assert!(META_BYTES == 37);
 
 /// Фиксированный префикс метафайла БД.
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-struct DatabaseMetaRecord {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct DatabaseMetaRecord_DATA {
 
   /// Сигнатура с версией формата.
   header: [u8; HEADER.len()],
@@ -82,7 +83,7 @@ pub fn validate_file_prefix(prefix: &str) -> io::Result<()> {
 
 pub(crate) fn write(root: &Path, fs: &dyn FileSystem, prefixes: &DatabaseFilePrefixes) -> io::Result<()> {
   prefixes.validate()?;
-  let record: DatabaseMetaRecord = DatabaseMetaRecord {
+  let record: DatabaseMetaRecord_DATA = DatabaseMetaRecord_DATA {
     header: *HEADER,
     transaction_prefix: encode_prefix(&prefixes.transaction_prefix),
     wal_prefix: encode_prefix(&prefixes.wal_prefix),
@@ -100,7 +101,7 @@ pub(crate) fn read(root: &Path, fs: &dyn FileSystem) -> io::Result<DatabaseFileP
     return Err(invalid());
   }
   file.read_exact_at(0, &mut bytes)?;
-  let record: DatabaseMetaRecord = bytemuck::pod_read_unaligned(&bytes);
+  let record: DatabaseMetaRecord_DATA = bytemuck::pod_read_unaligned(&bytes);
   if &record.header != HEADER {
     return Err(invalid());
   }

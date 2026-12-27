@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeSet, io, sync::Arc};
 
-use db7_storage::{DataLineId, PhysicalTable, RowVersionHeader, RowVersionRef};
+use db7_storage::{DataLineId, PhysicalTable, RowVersionHeader_DATA, RowVersionRef};
 use db7_tr::{TransactionShortId, TransactionState};
 
 use crate::{
@@ -119,7 +119,8 @@ impl OperationContext {
   pub async fn read_row(&self, snapshot: SnapshotId, address: RowVersionRef) -> io::Result<Option<Vec<u8>>> {
     let state: async_lock::MutexGuard<'_, DatabaseState> = self.database.state.lock().await;
     let snapshot: &Snapshot = self.get_snapshot(&state, snapshot)?;
-    let Some((header, body)): Option<(RowVersionHeader, Vec<u8>)> = table(&state, address.data_line_id)?.read_slot(address).await? else {
+    let Some((header, body)): Option<(RowVersionHeader_DATA, Vec<u8>)> = table(&state, address.data_line_id)?.read_slot(address).await?
+    else {
       return Ok(None);
     };
     Ok(
@@ -146,7 +147,7 @@ impl OperationContext {
   pub async fn update_row(&mut self, snapshot: SnapshotId, address: RowVersionRef, body: &[u8]) -> io::Result<RowVersionRef> {
     let database: Arc<OperationDatabase> = self.database.clone();
     let mut state: async_lock::MutexGuard<'_, DatabaseState> = database.state.lock().await;
-    let mut header: RowVersionHeader = self.check_update(&state, snapshot, address).await?;
+    let mut header: RowVersionHeader_DATA = self.check_update(&state, snapshot, address).await?;
     self.rollback_only = true;
     let id: TransactionShortId = self.issue(&mut state).await?;
     let table: &mut PhysicalTable = table_mut(&mut state, address.data_line_id)?;
@@ -161,7 +162,7 @@ impl OperationContext {
   pub async fn delete_row(&mut self, snapshot: SnapshotId, address: RowVersionRef) -> io::Result<()> {
     let database: Arc<OperationDatabase> = self.database.clone();
     let mut state: async_lock::MutexGuard<'_, DatabaseState> = database.state.lock().await;
-    let mut header: RowVersionHeader = self.check_update(&state, snapshot, address).await?;
+    let mut header: RowVersionHeader_DATA = self.check_update(&state, snapshot, address).await?;
     self.rollback_only = true;
     header.invalidated_by_transaction_id = Some(self.issue(&mut state).await?);
     table_mut(&mut state, address.data_line_id)?.write_header(address, header).await?;
@@ -330,9 +331,9 @@ impl OperationContext {
       .ok_or_else(|| input("snapshot is closed or belongs to another context"))
   }
 
-  async fn check_update(&self, state: &DatabaseState, snapshot: SnapshotId, address: RowVersionRef) -> io::Result<RowVersionHeader> {
+  async fn check_update(&self, state: &DatabaseState, snapshot: SnapshotId, address: RowVersionRef) -> io::Result<RowVersionHeader_DATA> {
     let snapshot: &Snapshot = self.get_snapshot(state, snapshot)?;
-    let (header, _): (RowVersionHeader, Vec<u8>) = table(state, address.data_line_id)?.read(address).await?;
+    let (header, _): (RowVersionHeader_DATA, Vec<u8>) = table(state, address.data_line_id)?.read(address).await?;
     if !visibility::visible(&state.transactions, snapshot, self.transaction_id(), header).await? {
       return Err(input("row version is not visible"));
     }

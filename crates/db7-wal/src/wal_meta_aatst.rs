@@ -18,8 +18,8 @@ fn stores_both_byte_orders_and_recovers_old_metadata() -> io::Result<()> {
         byte_order: order,
         ..WalOptions::default()
       },
-      redo: WalRecordRef::default(),
-      durable_end: WalRecordRef {
+      redo: WalRecordRef_DATA::default(),
+      durable_end: WalRecordRef_DATA {
         segment_index: 0,
         offset_in_segment: 12,
       },
@@ -66,8 +66,8 @@ fn load__rejects_invalid_version_byte_order_and_position() -> io::Result<()> {
       byte_order: ByteOrder::LittleEndian,
       ..WalOptions::default()
     },
-    redo: WalRecordRef::default(),
-    durable_end: WalRecordRef::default(),
+    redo: WalRecordRef_DATA::default(),
+    durable_end: WalRecordRef_DATA::default(),
     generation: 0,
   };
   store(file.as_ref(), meta)?;

@@ -26,16 +26,16 @@ async fn crosses_file_boundaries_and_preserves_record_order() -> io::Result<()> 
 
     //
     //
-    let start: WalRecordRef = wal.append(&first).await?;
-    let crossing: WalRecordRef = wal.append(&second).await?;
-    let third_ref: WalRecordRef = wal.append(&third).await?;
-    let end: WalRecordRef = wal.sync().await?;
+    let start: WalRecordRef_DATA = wal.append(&first).await?;
+    let crossing: WalRecordRef_DATA = wal.append(&second).await?;
+    let third_ref: WalRecordRef_DATA = wal.append(&third).await?;
+    let end: WalRecordRef_DATA = wal.sync().await?;
     drop(wal);
 
     let reopened: Wal = Wal::open_default(fs.directory(), cache).await?;
-    let mut replayed: Vec<(WalRecordRef, WalRecord)> = Vec::new();
+    let mut replayed: Vec<(WalRecordRef_DATA, WalRecord)> = Vec::new();
     reopened
-      .replay(|position: WalRecordRef, record: WalRecord| {
+      .replay(|position: WalRecordRef_DATA, record: WalRecord| {
         replayed.push((position, record));
         Ok(())
       })
@@ -43,24 +43,24 @@ async fn crosses_file_boundaries_and_preserves_record_order() -> io::Result<()> 
     //
     //
 
-    assert_eq!(start, WalRecordRef::default());
+    assert_eq!(start, WalRecordRef_DATA::default());
     assert_eq!(
       crossing,
-      WalRecordRef {
+      WalRecordRef_DATA {
         segment_index: 0,
         offset_in_segment: 14
       }
     );
     assert_eq!(
       third_ref,
-      WalRecordRef {
+      WalRecordRef_DATA {
         segment_index: 1,
         offset_in_segment: 8
       }
     );
     assert_eq!(
       end,
-      WalRecordRef {
+      WalRecordRef_DATA {
         segment_index: 1,
         offset_in_segment: 14
       }
@@ -90,7 +90,7 @@ async fn open__ignores_unconfirmed_tail_and_reuses_its_address() -> io::Result<(
   let unconfirmed: WalRecord = WalRecord::DemoBytes(vec![1; 8]);
   let replacement: WalRecord = WalRecord::DemoBytes(vec![2; 3]);
   wal.append(&first).await?;
-  let original_end: WalRecordRef = wal.sync().await?;
+  let original_end: WalRecordRef_DATA = wal.sync().await?;
 
   //
   //
@@ -99,16 +99,16 @@ async fn open__ignores_unconfirmed_tail_and_reuses_its_address() -> io::Result<(
   drop(wal);
 
   let mut reopened: Wal = Wal::open(fs.directory(), "journal", cache).await?;
-  let old_tail: Option<(WalRecord, WalRecordRef)> = reopened.read_next(original_end).await?;
-  let replacement_ref: WalRecordRef = reopened.append(&replacement).await?;
-  let end: WalRecordRef = reopened.sync().await?;
-  let read: Option<(WalRecord, WalRecordRef)> = reopened.read_next(replacement_ref).await?;
+  let old_tail: Option<(WalRecord, WalRecordRef_DATA)> = reopened.read_next(original_end).await?;
+  let replacement_ref: WalRecordRef_DATA = reopened.append(&replacement).await?;
+  let end: WalRecordRef_DATA = reopened.sync().await?;
+  let read: Option<(WalRecord, WalRecordRef_DATA)> = reopened.read_next(replacement_ref).await?;
   //
   //
 
   assert_eq!(
     original_end,
-    WalRecordRef {
+    WalRecordRef_DATA {
       segment_index: 1,
       offset_in_segment: 0
     }
@@ -136,25 +136,25 @@ async fn checkpoint__publishes_redo_only_after_successful_flush() -> io::Result<
 
   //
   //
-  let failed: io::Result<WalRecordRef> = wal.checkpoint(async || Err(io::Error::other("metadata flush failed"))).await;
-  let redo_after_failure: WalRecordRef = wal.metadata().redo;
-  let end: WalRecordRef = wal.checkpoint(async || Ok(())).await?;
+  let failed: io::Result<WalRecordRef_DATA> = wal.checkpoint(async || Err(io::Error::other("metadata flush failed"))).await;
+  let redo_after_failure: WalRecordRef_DATA = wal.metadata().redo;
+  let end: WalRecordRef_DATA = wal.checkpoint(async || Ok(())).await?;
   drop(wal);
 
   let mut reopened: Wal = Wal::open(fs.directory(), "WL", cache).await?;
   let mut replayed: Vec<WalRecord> = Vec::new();
   reopened
-    .replay(|_: WalRecordRef, record: WalRecord| {
+    .replay(|_: WalRecordRef_DATA, record: WalRecord| {
       replayed.push(record);
       Ok(())
     })
     .await?;
-  let next: WalRecordRef = reopened.append(&record).await?;
+  let next: WalRecordRef_DATA = reopened.append(&record).await?;
   //
   //
 
   assert!(failed.is_err());
-  assert_eq!(redo_after_failure, WalRecordRef::default());
+  assert_eq!(redo_after_failure, WalRecordRef_DATA::default());
 
   assert_eq!(reopened.metadata().redo, end);
   assert!(replayed.is_empty());
@@ -169,7 +169,7 @@ async fn read_next__rejects_truncated_confirmed_record() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 16, fs.clone())?);
   let mut wal: Wal = Wal::create(fs.directory(), "WL", options(ByteOrder::LittleEndian), cache.clone()).await?;
-  let start: WalRecordRef = wal.append(&WalRecord::DemoBytes(vec![1])).await?;
+  let start: WalRecordRef_DATA = wal.append(&WalRecord::DemoBytes(vec![1])).await?;
   wal.sync().await?;
   drop(wal);
 
@@ -197,16 +197,16 @@ async fn sync__keeps_old_end_when_publication_is_interrupted() -> io::Result<()>
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(directory, 16, fs.clone())?);
   let mut wal: Wal = Wal::create(directory, "WL", options(ByteOrder::LittleEndian), cache.clone()).await?;
   let record: WalRecord = WalRecord::DemoBytes(vec![7]);
-  let start: WalRecordRef = wal.append(&record).await?;
+  let start: WalRecordRef_DATA = wal.append(&record).await?;
   fs.fail_next.store(true, std::sync::atomic::Ordering::SeqCst);
 
   //
   //
-  let failed: io::Result<WalRecordRef> = wal.sync().await;
-  let retry: io::Result<WalRecordRef> = wal.append(&record).await;
+  let failed: io::Result<WalRecordRef_DATA> = wal.sync().await;
+  let retry: io::Result<WalRecordRef_DATA> = wal.append(&record).await;
   drop(wal);
   let reopened: Wal = Wal::open(directory, "WL", cache).await?;
-  let tail: Option<(WalRecord, WalRecordRef)> = reopened.read_next(start).await?;
+  let tail: Option<(WalRecord, WalRecordRef_DATA)> = reopened.read_next(start).await?;
   //
   //
 
@@ -227,7 +227,7 @@ async fn checkpoint__flushes_non_wal_slots_before_advancing_redo() -> io::Result
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 32, fs.clone())?);
   let mut wal: Wal = Wal::create(fs.directory(), "WL", options(ByteOrder::LittleEndian), cache.clone()).await?;
   wal.append(&WalRecord::DemoBytes(vec![42])).await?;
-  let confirmed: WalRecordRef = wal.sync().await?;
+  let confirmed: WalRecordRef_DATA = wal.sync().await?;
 
   let path: PathBuf = fs.directory().join("data.0");
   let key: SegmentKey = SegmentKey {
@@ -245,10 +245,10 @@ async fn checkpoint__flushes_non_wal_slots_before_advancing_redo() -> io::Result
 
   //
   //
-  let failed: io::Result<WalRecordRef> = wal.checkpoint(async || Ok(())).await;
-  let redo_after_error: WalRecordRef = wal.metadata().redo;
+  let failed: io::Result<WalRecordRef_DATA> = wal.checkpoint(async || Ok(())).await;
+  let redo_after_error: WalRecordRef_DATA = wal.metadata().redo;
   fs.rename(moved, &path)?;
-  let redo: WalRecordRef = wal
+  let redo: WalRecordRef_DATA = wal
     .checkpoint(async || {
       if fs.read(&path)?[0] != 42 {
         return Err(io::Error::other("data segment is still dirty"));
@@ -260,7 +260,7 @@ async fn checkpoint__flushes_non_wal_slots_before_advancing_redo() -> io::Result
   //
 
   assert!(failed.is_err());
-  assert_eq!(redo_after_error, WalRecordRef::default());
+  assert_eq!(redo_after_error, WalRecordRef_DATA::default());
 
   assert_eq!(redo, confirmed);
   assert_eq!(wal.metadata().redo, confirmed);
@@ -281,18 +281,18 @@ async fn uses_database_prefix_for_wal_files() -> io::Result<()> {
   //
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 16, fs.clone())?);
   let mut wal: Wal = Wal::create_for_database(options(ByteOrder::LittleEndian), cache).await?;
-  let start: WalRecordRef = wal.append(&WalRecord::DemoBytes(vec![1])).await?;
+  let start: WalRecordRef_DATA = wal.append(&WalRecord::DemoBytes(vec![1])).await?;
   wal.sync().await?;
   drop(wal);
 
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 16, fs.clone())?);
   let reopened: Wal = Wal::open_for_database(cache).await?;
-  let record: Option<(WalRecord, WalRecordRef)> = reopened.read_next(start).await?;
+  let record: Option<(WalRecord, WalRecordRef_DATA)> = reopened.read_next(start).await?;
   //
   //
 
   assert_eq!(
-    record.map(|(record, _): (WalRecord, WalRecordRef)| record),
+    record.map(|(record, _): (WalRecord, WalRecordRef_DATA)| record),
     Some(WalRecord::DemoBytes(vec![1]))
   );
   assert!(fs.read(fs.directory().join("журнал.meta")).is_ok());

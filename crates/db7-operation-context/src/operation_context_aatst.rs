@@ -7,7 +7,7 @@ use std::{io, sync::Arc};
 use db7_common::ByteOrder;
 use db7_fs::{FileMode, FileSystem, MemoryFileSystem, StorageFile};
 use db7_segment_cache_mirror::SegmentCacheMirror;
-use db7_storage::{ColumnType, ColumnValue, DataLineId, LineOptions, PhysicalTable, RowVersionHeader, SegmentIndex, TableSchema};
+use db7_storage::{ColumnType, ColumnValue, DataLineId, LineOptions, PhysicalTable, RowVersionHeader_DATA, SegmentIndex, TableSchema};
 use db7_tr::{TransactionOptions, TransactionShortId, TransactionState, TransactionStore};
 use db7_wal::{Wal, WalOptions};
 
@@ -112,8 +112,8 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
 
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 1024, fs.clone())?);
   let table: PhysicalTable = PhysicalTable::open(root, data_line_id, cache.clone()).await?;
-  let (old_header, old_body): (RowVersionHeader, Vec<u8>) = table.read(original).await?;
-  let (new_header, new_body): (RowVersionHeader, Vec<u8>) = table.read(replacement).await?;
+  let (old_header, old_body): (RowVersionHeader_DATA, Vec<u8>) = table.read(original).await?;
+  let (new_header, new_body): (RowVersionHeader_DATA, Vec<u8>) = table.read(replacement).await?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
   let committed: TransactionState = transactions.state_short(tx).await?;
   let reopened: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
@@ -251,7 +251,7 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   let hidden_after_reuse: Option<Vec<u8>> = operation.read_row(later, obsolete).await?;
 
   let state: async_lock::MutexGuard<'_, crate::manager::DatabaseState> = db.state.lock().await;
-  let (header, _): (RowVersionHeader, Vec<u8>) = state.tables[&DataLineId::new(75)].read(address).await?;
+  let (header, _): (RowVersionHeader_DATA, Vec<u8>) = state.tables[&DataLineId::new(75)].read(address).await?;
   let overlapping: bool = state.transactions.overlapping();
   let epoch: u32 = state.transactions.epoch();
   //

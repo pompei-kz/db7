@@ -15,13 +15,13 @@ use db7_fs::{FileMode, FileSystem, StorageFile};
 use db7_segment_cache_mirror::{Pin, SegmentCacheMirror, SegmentKey};
 
 use crate::{
-  DataLineId, DataLineLayout, DataLineMeta, LineOptions, Segment, SegmentHeader, SegmentIndex, SegmentState,
+  DataLineId, DataLineLayout, DataLineMeta, LineOptions, Segment, SegmentHeader_DATA, SegmentIndex, SegmentState,
   free_list::{self, SetState},
   segment::{self, HEADER_FIELDS, NO_SEGMENT, bad_input, decode_index, encode_index, index_width, invalid},
 };
 
 /// Размер общего префикса метаданных линии в байтах.
-const META_PREFIX_BYTES: usize = size_of::<DataLineMetaRecord>();
+const META_PREFIX_BYTES: usize = size_of::<DataLineMetaRecord_DATA>();
 const _: () = assert!(META_PREFIX_BYTES == 13);
 /// Размер одной ссылки на голову списка свободных сегментов в байтах.
 const HEAD_BYTES: usize = 8;
@@ -65,7 +65,8 @@ pub struct DataLine<L: DataLineLayout> {
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-struct DataLineMetaRecord {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct DataLineMetaRecord_DATA {
 
   /// Код типа структуры.
   struct_type: u16,
@@ -83,7 +84,7 @@ struct DataLineMetaRecord {
   segment_header_size_bytes: u16,
 }
 
-impl DataLineMetaRecord {
+impl DataLineMetaRecord_DATA {
   fn convert(self) -> Self {
     let Self {
       struct_type,
@@ -112,7 +113,7 @@ impl DataLineMeta {
       segment_header_size_bytes,
     }: Self = self;
     bytemuck::cast(
-      DataLineMetaRecord {
+      DataLineMetaRecord_DATA {
         struct_type,
         segment_size_bytes,
         segment_count_on_file,
@@ -124,8 +125,8 @@ impl DataLineMeta {
   }
 
   fn decode(bytes: [u8; META_PREFIX_BYTES]) -> io::Result<Self> {
-    let record: DataLineMetaRecord = bytemuck::cast(bytes);
-    let record: DataLineMetaRecord = record.convert();
+    let record: DataLineMetaRecord_DATA = bytemuck::cast(bytes);
+    let record: DataLineMetaRecord_DATA = record.convert();
     Ok(Self {
       struct_type: record.struct_type,
       segment_size_bytes: record.segment_size_bytes,
@@ -338,7 +339,7 @@ impl<L: DataLineLayout> DataLine<L> {
   pub async fn allocate_segment(&mut self, set: L::SegmentSet) -> io::Result<SegmentIndex> {
     self.recover_if_needed().await?;
     let position: usize = self.set_position(set)?;
-    let allocated: SegmentHeader = SegmentHeader {
+    let allocated: SegmentHeader_DATA = SegmentHeader_DATA {
       state: SegmentState::Allocated,
       tuple_count: 0,
     };
@@ -394,11 +395,11 @@ impl<L: DataLineLayout> DataLine<L> {
     self.recover_if_needed().await?;
     let position: usize = self.set_position(set)?;
     let pin: Pin = self.pin(position, index).await?;
-    let header: SegmentHeader = self.header(&pin).await?;
+    let header: SegmentHeader_DATA = self.header(&pin).await?;
     if header.state != SegmentState::Allocated || header.tuple_count != 0 {
       return Err(bad_input("only an allocated empty segment can be released"));
     }
-    let free: SegmentHeader = SegmentHeader {
+    let free: SegmentHeader_DATA = SegmentHeader_DATA {
       state: SegmentState::Free {
         next_free_segment: self.sets[position].head,
       },
@@ -494,13 +495,13 @@ impl<L: DataLineLayout> DataLine<L> {
     self.cache.get(&self.key(position, index), self.segment_size(), &self.lease).await
   }
 
-  async fn header(&self, pin: &Pin) -> io::Result<SegmentHeader> {
+  async fn header(&self, pin: &Pin) -> io::Result<SegmentHeader_DATA> {
     pin
-      .read(|bytes: &[u8]| SegmentHeader::decode(&bytes[..self.header_size()], index_width(bytes.len())))
+      .read(|bytes: &[u8]| SegmentHeader_DATA::decode(&bytes[..self.header_size()], index_width(bytes.len())))
       .await
   }
 
-  async fn write_header(&self, pin: Pin, header: SegmentHeader) -> io::Result<()> {
+  async fn write_header(&self, pin: Pin, header: SegmentHeader_DATA) -> io::Result<()> {
     pin
       .modify(|bytes: &mut [u8]| {
         let width: usize = index_width(bytes.len());

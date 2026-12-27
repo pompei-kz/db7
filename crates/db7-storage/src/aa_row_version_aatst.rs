@@ -7,7 +7,7 @@ use super::*;
 /// Проверяет запись обоих ID и флагов в обоих порядках байтов и чтение из смещённого среза.
 #[test]
 fn converts_header_in_both_byte_orders() -> io::Result<()> {
-  let mut header: RowVersionHeader = RowVersionHeader::new(TransactionShortId::new(0x0102_0304).unwrap());
+  let mut header: RowVersionHeader_DATA = RowVersionHeader_DATA::new(TransactionShortId::new(0x0102_0304).unwrap());
   header.invalidated_by_transaction_id = TransactionShortId::new(0x1112_1314);
   header.flags.set_created_by_transaction_id_frozen(true);
   let mut little: [u8; 10] = [0; 10];
@@ -17,8 +17,8 @@ fn converts_header_in_both_byte_orders() -> io::Result<()> {
   //
   header.write(&mut little[1..], ByteOrder::LittleEndian);
   header.write(&mut big[1..], ByteOrder::BigEndian);
-  let little_read: RowVersionHeader = RowVersionHeader::decode(&little[1..], ByteOrder::LittleEndian)?;
-  let big_read: RowVersionHeader = RowVersionHeader::decode(&big[1..], ByteOrder::BigEndian)?;
+  let little_read: RowVersionHeader_DATA = RowVersionHeader_DATA::decode(&little[1..], ByteOrder::LittleEndian)?;
+  let big_read: RowVersionHeader_DATA = RowVersionHeader_DATA::decode(&big[1..], ByteOrder::BigEndian)?;
   //
   //
 
@@ -43,11 +43,11 @@ fn decode__accepts_one_and_rejects_invalid_header() -> io::Result<()> {
 
   //
   //
-  let header: RowVersionHeader = RowVersionHeader::decode(&valid, ByteOrder::LittleEndian)?;
-  let live: RowVersionHeader = RowVersionHeader::decode(&no_invalidator, ByteOrder::LittleEndian)?;
-  let missing: io::Error = RowVersionHeader::decode(&absent, ByteOrder::LittleEndian).unwrap_err();
-  let flags: io::Error = RowVersionHeader::decode(&reserved, ByteOrder::LittleEndian).unwrap_err();
-  let short: io::Error = RowVersionHeader::decode(&valid[..8], ByteOrder::LittleEndian).unwrap_err();
+  let header: RowVersionHeader_DATA = RowVersionHeader_DATA::decode(&valid, ByteOrder::LittleEndian)?;
+  let live: RowVersionHeader_DATA = RowVersionHeader_DATA::decode(&no_invalidator, ByteOrder::LittleEndian)?;
+  let missing: io::Error = RowVersionHeader_DATA::decode(&absent, ByteOrder::LittleEndian).unwrap_err();
+  let flags: io::Error = RowVersionHeader_DATA::decode(&reserved, ByteOrder::LittleEndian).unwrap_err();
+  let short: io::Error = RowVersionHeader_DATA::decode(&valid[..8], ByteOrder::LittleEndian).unwrap_err();
   //
   //
 

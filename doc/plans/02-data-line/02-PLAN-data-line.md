@@ -167,7 +167,7 @@ pub enum SegmentState {
     Free { next_free_segment: Option<SegmentIndex> },
 }
 
-pub struct SegmentHeader {
+pub struct SegmentHeader_DATA {
     pub state: SegmentState,
     pub tuple_count: u32,
 }

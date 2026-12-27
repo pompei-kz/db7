@@ -11,7 +11,7 @@ use crate::{DataLineId, SegmentIndex};
 
 /// Размер транзакционного заголовка в байтах.
 #[expect(non_upper_case_globals, reason = "keeps the type name in the size constant")]
-pub(crate) const RowVersionHeader_SIZE_BYTES: usize = size_of::<RowVersionHeader>();
+pub(crate) const RowVersionHeader_SIZE_BYTES: usize = size_of::<RowVersionHeader_DATA>();
 
 const _: () = assert!(RowVersionHeader_SIZE_BYTES == 9);
 const _: () = assert!(size_of::<Option<TransactionShortId>>() == 4);
@@ -35,7 +35,8 @@ pub struct RowVersionRef {
 #[bitfield_struct::bitfield(u8)]
 #[derive(PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-pub struct RowVersionFlags {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+pub struct RowVersion_FLAGS {
 
   /// Создание зафиксировано и предшествует всем снимкам.
   pub created_by_transaction_id_frozen: bool,
@@ -49,7 +50,8 @@ pub struct RowVersionFlags {
 #[repr(C, packed)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::NoUninit, bytemuck::CheckedBitPattern)]
 #[rustfmt::skip]
-pub struct RowVersionHeader {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+pub struct RowVersionHeader_DATA {
 
   /// Ненулевой короткий ID транзакции, создавшей версию.
   pub created_by_transaction_id: TransactionShortId,
@@ -58,16 +60,16 @@ pub struct RowVersionHeader {
   pub invalidated_by_transaction_id: Option<TransactionShortId>,
 
   /// Транзакционные флаги версии.
-  pub flags: RowVersionFlags,
+  pub flags: RowVersion_FLAGS,
 }
 
-impl RowVersionHeader {
+impl RowVersionHeader_DATA {
   /// Создаёт заголовок новой версии.
   pub fn new(creator: TransactionShortId) -> Self {
     Self {
       created_by_transaction_id: creator,
       invalidated_by_transaction_id: None,
-      flags: RowVersionFlags::new(),
+      flags: RowVersion_FLAGS::new(),
     }
   }
 

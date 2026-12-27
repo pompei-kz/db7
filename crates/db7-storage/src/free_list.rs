@@ -11,7 +11,7 @@ use std::{
 use db7_fs::{FileMode, FileSystem, StorageFile};
 
 use crate::{
-  DataLineMeta, SegmentHeader, SegmentIndex, SegmentState,
+  DataLineMeta, SegmentHeader_DATA, SegmentIndex, SegmentState,
   segment::{index_width, invalid},
 };
 
@@ -83,7 +83,7 @@ pub(crate) fn scan(
     }
     for slot in 0..segments {
       file.read_exact_at(slot * size, &mut header_bytes)?;
-      if let SegmentState::Free { next_free_segment } = SegmentHeader::decode(&header_bytes, width)?.state {
+      if let SegmentState::Free { next_free_segment } = SegmentHeader_DATA::decode(&header_bytes, width)?.state {
         free.insert(count, next_free_segment);
       }
       count = count.checked_add(1).ok_or_else(|| invalid("segment count overflow"))?;
@@ -96,7 +96,7 @@ pub(crate) fn scan(
     let mut rebuilt_head: Option<SegmentIndex> = None;
     for index in free.keys().copied() {
       let file: Box<dyn StorageFile> = file_system.open(&directory.join(format!("{prefix}{}", index / per_file)), FileMode::Write)?;
-      SegmentHeader {
+      SegmentHeader_DATA {
         state: SegmentState::Free {
           next_free_segment: rebuilt_head,
         },

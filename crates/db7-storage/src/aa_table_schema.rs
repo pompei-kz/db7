@@ -8,9 +8,9 @@ use db7_common::ByteOrder;
 
 const INT_TYPE_CODE: u16 = 3;
 const TYPE_PARAMS_BYTES: usize = 16;
-const _: () = assert!(size_of::<SchemaHeader>() == 4);
-const _: () = assert!(size_of::<ColumnDescriptor>() == 18);
-const _: () = assert!(size_of::<IntColumnParams>() == TYPE_PARAMS_BYTES);
+const _: () = assert!(size_of::<SchemaHeader_DATA>() == 4);
+const _: () = assert!(size_of::<ColumnDescriptor_DATA>() == 18);
+const _: () = assert!(size_of::<IntColumnParams_DATA>() == TYPE_PARAMS_BYTES);
 
 /// Тип колонки, используемый при формировании её дескриптора и значения.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +45,8 @@ pub struct TableSchema<'a> {
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-struct SchemaHeader {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct SchemaHeader_DATA {
 
   /// Число дескрипторов.
   column_count: u16,
@@ -58,7 +59,8 @@ struct SchemaHeader {
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-struct ColumnDescriptor {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct ColumnDescriptor_DATA {
 
   /// Код типа колонки.
   type_code: u16,
@@ -71,7 +73,8 @@ struct ColumnDescriptor {
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-struct IntColumnParams {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct IntColumnParams_DATA {
 
   /// Ширина целого в байтах.
   size_bytes: u8,
@@ -86,7 +89,8 @@ struct IntColumnParams {
 /// Флаги тела кортежа.
 #[bitfield_struct::bitfield(u8)]
 #[rustfmt::skip]
-struct TupleFlags {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct Tuple_FLAGS {
 
   /// Тело содержит карту присутствующих значений.
   has_null_bitmap: bool,
@@ -98,7 +102,8 @@ struct TupleFlags {
 
 /// Области перед значениями колонок в теле кортежа.
 #[rustfmt::skip]
-struct TupleHeader {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct TupleHeader_DATA {
 
   /// Биты присутствия значений. Пустая карта означает, что все значения присутствуют.
   null_bitmap: Vec<u8>,
@@ -107,7 +112,7 @@ struct TupleHeader {
   end_offsets: Vec<u32>,
 }
 
-impl SchemaHeader {
+impl SchemaHeader_DATA {
   fn convert(self) -> Self {
     let Self {
       column_count,
@@ -132,13 +137,13 @@ impl SchemaHeader {
   }
 }
 
-impl ColumnDescriptor {
+impl ColumnDescriptor_DATA {
   const SIZE_BYTES: u16 = size_of::<Self>() as u16;
 
   fn from_type(column: ColumnType) -> Self {
     match column {
       ColumnType::Int32 => {
-        let parameters: IntColumnParams = IntColumnParams {
+        let parameters: IntColumnParams_DATA = IntColumnParams_DATA {
           size_bytes: 4,
           signed: 1,
           reserved: [0; 14],
@@ -175,10 +180,10 @@ impl ColumnDescriptor {
   }
 }
 
-impl TupleHeader {
+impl TupleHeader_DATA {
   fn read(bytes: &[u8], count: usize) -> io::Result<(Self, &[u8])> {
     let (&flags, remaining): (&u8, &[u8]) = bytes.split_first().ok_or_else(|| invalid("missing tuple flags"))?;
-    let flags: TupleFlags = TupleFlags::from_bits(flags);
+    let flags: Tuple_FLAGS = Tuple_FLAGS::from_bits(flags);
     if flags.reserved() != 0 {
       return Err(invalid("invalid tuple flags"));
     }
@@ -206,7 +211,7 @@ impl TupleHeader {
   }
 
   fn write(&self, output: &mut Vec<u8>) {
-    let flags: TupleFlags = TupleFlags::new().with_has_null_bitmap(!self.null_bitmap.is_empty());
+    let flags: Tuple_FLAGS = Tuple_FLAGS::new().with_has_null_bitmap(!self.null_bitmap.is_empty());
     output.push(flags.into_bits());
     output.extend_from_slice(&self.null_bitmap);
     for offset in &self.end_offsets {
@@ -224,14 +229,14 @@ impl TableSchema<'_> {
   /// Кодирует описание колонок в формате файла `<id>.struct`.
   pub fn encode(&self) -> io::Result<Vec<u8>> {
     let column_count: u16 = self.column_count()?;
-    let header: SchemaHeader = SchemaHeader {
+    let header: SchemaHeader_DATA = SchemaHeader_DATA {
       column_count,
-      entry_size_bytes: ColumnDescriptor::SIZE_BYTES,
+      entry_size_bytes: ColumnDescriptor_DATA::SIZE_BYTES,
     };
     let mut output: Vec<u8> = Vec::new();
     header.write(&mut output);
     for &column in self.columns {
-      ColumnDescriptor::from_type(column).write(&mut output);
+      ColumnDescriptor_DATA::from_type(column).write(&mut output);
     }
     Ok(output)
   }
@@ -239,12 +244,12 @@ impl TableSchema<'_> {
   /// Читает типы колонок из файла `<id>.struct`.
   /// Возвращает ошибку для повреждённой схемы или неподдерживаемого типа.
   pub fn decode_columns(bytes: &[u8]) -> io::Result<Vec<ColumnType>> {
-    let (header, entries): (SchemaHeader, &[u8]) = SchemaHeader::read(bytes)?;
-    let size: usize = usize::from(ColumnDescriptor::SIZE_BYTES);
+    let (header, entries): (SchemaHeader_DATA, &[u8]) = SchemaHeader_DATA::read(bytes)?;
+    let size: usize = usize::from(ColumnDescriptor_DATA::SIZE_BYTES);
     if usize::from(header.entry_size_bytes) != size || entries.len() != usize::from(header.column_count) * size {
       return Err(invalid("invalid schema descriptor size or count"));
     }
-    entries.chunks_exact(size).map(ColumnDescriptor::read_type).collect()
+    entries.chunks_exact(size).map(ColumnDescriptor_DATA::read_type).collect()
   }
 
   /// Кодирует тело кортежа. Порядок байтов чисел берётся из метаданных линии.
@@ -255,7 +260,7 @@ impl TableSchema<'_> {
       return Err(io::Error::new(io::ErrorKind::InvalidInput, "tuple value count differs from schema"));
     }
 
-    let mut header: TupleHeader = TupleHeader {
+    let mut header: TupleHeader_DATA = TupleHeader_DATA {
       null_bitmap: if values.contains(&ColumnValue::Null) {
         vec![0; count.div_ceil(8)]
       } else {
@@ -290,7 +295,7 @@ impl TableSchema<'_> {
   /// Проверяет границы значений, их длину и согласованность с картой NULL.
   pub fn decode_tuple_body(&self, order: ByteOrder, bytes: &[u8]) -> io::Result<Vec<ColumnValue>> {
     let count: usize = usize::from(self.column_count()?);
-    let (header, data): (TupleHeader, &[u8]) = TupleHeader::read(bytes, count)?;
+    let (header, data): (TupleHeader_DATA, &[u8]) = TupleHeader_DATA::read(bytes, count)?;
     let mut start: usize = 0;
     let mut values: Vec<ColumnValue> = Vec::with_capacity(count);
     for (index, (&column, &end)) in self.columns.iter().zip(&header.end_offsets).enumerate() {

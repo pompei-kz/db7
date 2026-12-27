@@ -5,7 +5,7 @@
 use std::{io, ops::Range};
 
 /// Суммарная ширина полей состояния и ссылки в начале заголовка, в байтах.
-pub(crate) const HEADER_FIELDS: usize = size_of::<SegmentHeaderPrefix>();
+pub(crate) const HEADER_FIELDS: usize = size_of::<SegmentHeaderPrefix_DATA>();
 const _: () = assert!(HEADER_FIELDS == 9);
 /// Дисковое значение, обозначающее отсутствие ссылки на сегмент.
 pub(crate) const NO_SEGMENT: u64 = u64::MAX;
@@ -37,7 +37,8 @@ pub enum SegmentState {
 /// Декодированные служебные поля сегмента.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[rustfmt::skip]
-pub struct SegmentHeader {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+pub struct SegmentHeader_DATA {
 
   /// Состояние сегмента и, если он свободен, ссылка на следующий свободный сегмент.
   pub state: SegmentState,
@@ -76,7 +77,8 @@ pub(crate) fn index_width(size: usize) -> usize {
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-struct SegmentHeaderPrefix {
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct SegmentHeaderPrefix_DATA {
 
   /// Код состояния сегмента.
   state: u8,
@@ -89,13 +91,14 @@ struct SegmentHeaderPrefix {
 #[repr(transparent)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
-struct U24Bytes(
+#[allow(non_camel_case_types, reason = "project convention for binary representations")]
+struct U24Bytes_DATA(
 
   /// Младшие три байта.
   [u8; 3],
 );
 
-impl U24Bytes {
+impl U24Bytes_DATA {
   fn new(value: usize) -> Self {
     let word: u32 = u32::try_from(value).expect("segment offset fits in u32");
     assert!(word <= 0xff_ffff, "segment offset fits in u24");
@@ -114,7 +117,7 @@ fn read_small(bytes: &[u8]) -> usize {
   if bytes.len() == 2 {
     usize::from(u16::from_le(bytemuck::pod_read_unaligned(bytes)))
   } else {
-    let value: U24Bytes = bytemuck::pod_read_unaligned(bytes);
+    let value: U24Bytes_DATA = bytemuck::pod_read_unaligned(bytes);
     value.get()
   }
 }
@@ -125,18 +128,18 @@ fn write_small(bytes: &mut [u8], value: usize) {
       &u16::try_from(value).expect("segment offset fits in u16").to_le(),
     ));
   } else {
-    bytes.copy_from_slice(bytemuck::bytes_of(&U24Bytes::new(value)));
+    bytes.copy_from_slice(bytemuck::bytes_of(&U24Bytes_DATA::new(value)));
   }
 }
 
-impl SegmentHeader {
+impl SegmentHeader_DATA {
   /// Читает заголовок из `bytes`. `width` — ширина поля числа кортежей в байтах.
   /// Возвращает ошибку при усечённом заголовке или недопустимом сочетании его полей.
   pub(crate) fn decode(bytes: &[u8], width: usize) -> io::Result<Self> {
     if bytes.len() < HEADER_FIELDS + width {
       return Err(invalid("short segment header"));
     }
-    let prefix: SegmentHeaderPrefix = bytemuck::pod_read_unaligned(&bytes[..HEADER_FIELDS]);
+    let prefix: SegmentHeaderPrefix_DATA = bytemuck::pod_read_unaligned(&bytes[..HEADER_FIELDS]);
     let next: Option<SegmentIndex> = decode_index(u64::from_le(prefix.next));
     let tuple_count: u32 = read_small(&bytes[bytes.len() - width..]) as u32;
     let state: SegmentState = match (prefix.state, next, tuple_count) {
@@ -158,7 +161,7 @@ impl SegmentHeader {
       SegmentState::Allocated => (0, None),
       SegmentState::Free { next_free_segment } => (1, next_free_segment),
     };
-    let prefix: SegmentHeaderPrefix = SegmentHeaderPrefix {
+    let prefix: SegmentHeaderPrefix_DATA = SegmentHeaderPrefix_DATA {
       state,
       next: encode_index(next).to_le(),
     };
@@ -190,7 +193,7 @@ impl<'a> Segment<'a> {
   /// `header_size` задаёт размер заголовка в байтах. Свободный сегмент или повреждённая раскладка дают ошибку.
   pub(crate) fn decode(bytes: &'a [u8], header_size: usize, allow_empty: bool) -> io::Result<Self> {
     let width: usize = index_width(bytes.len());
-    let header: SegmentHeader = SegmentHeader::decode(bytes.get(..header_size).ok_or_else(|| invalid("short segment"))?, width)?;
+    let header: SegmentHeader_DATA = SegmentHeader_DATA::decode(bytes.get(..header_size).ok_or_else(|| invalid("short segment"))?, width)?;
     if header.state != SegmentState::Allocated {
       return Err(bad_input("segment is free"));
     }
@@ -275,7 +278,7 @@ pub(crate) fn write_tuples(bytes: &mut [u8], header_size: usize, tuples: &[&[u8]
   let width: usize = index_width(bytes.len());
   let size: usize = bytes.len();
   bytes[header_size..].fill(0);
-  SegmentHeader {
+  SegmentHeader_DATA {
     state: SegmentState::Allocated,
     tuple_count: tuples.len() as u32,
   }

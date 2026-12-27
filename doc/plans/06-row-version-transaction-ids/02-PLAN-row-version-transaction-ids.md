@@ -19,7 +19,7 @@
 
 ## 1. Заголовок и видимость
 
-Заменить тип `RowVersionHeader.created_by_transaction_id` на `Option<TransactionShortId>`. В памяти он занимает 4 байта благодаря прозрачной обёртке `TransactionShortId` над `NonZeroU32`. На диске сохранить размер и расположение поля. Оба ID в заголовке читать и писать в порядке `data_byte_order` из метафайла физической линии данных. Код 0 соответствует `None`, коды от 1 до `u32::MAX` — `Some(id)`. Однобайтный набор флагов сохраняет свою битовую раскладку при любом порядке байтов.
+Заменить тип `RowVersionHeader_DATA.created_by_transaction_id` на `Option<TransactionShortId>`. В памяти он занимает 4 байта благодаря прозрачной обёртке `TransactionShortId` над `NonZeroU32`. На диске сохранить размер и расположение поля. Оба ID в заголовке читать и писать в порядке `data_byte_order` из метафайла физической линии данных. Код 0 соответствует `None`, коды от 1 до `u32::MAX` — `Some(id)`. Однобайтный набор флагов сохраняет свою битовую раскладку при любом порядке байтов.
 
 - Для обычной версии `created_by_transaction_id` содержит короткий ID создателя. Версия, созданная отменённой транзакцией или отменённой ветвью подтранзакции, невидима по состоянию в хранилище транзакций. При отмене заголовок кортежа не переписывается.
 - Значения 1 и 2 — обычные короткие ID в обоих полях.
@@ -35,7 +35,7 @@
 ```rust
 #[bitfield_struct::bitfield(u8)]
 #[derive(PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct RowVersionFlags {
+pub struct RowVersion_FLAGS {
 
   /// Создание версии зафиксировано до всех доступных снимков.
   pub created_by_transaction_id_frozen: bool,
@@ -47,7 +47,7 @@ pub struct RowVersionFlags {
 
 #[repr(C, packed)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct RowVersionHeader {
+pub struct RowVersionHeader_DATA {
 
   /// Короткий ID создателя. Ноль в двоичном формате соответствует None.
   pub created_by_transaction_id: Option<TransactionShortId>,
@@ -56,13 +56,13 @@ pub struct RowVersionHeader {
   pub invalidated_by_transaction_id: u32,
 
   /// Транзакционные флаги версии.
-  pub flags: RowVersionFlags,
+  pub flags: RowVersion_FLAGS,
 }
 ```
 
-Использовать одну структуру `RowVersionHeader` в памяти и при сериализации. Для прозрачной обёртки `TransactionShortId` реализовать `ZeroableInOption` и `PodInOption` и задокументировать их инварианты: у `Option<TransactionShortId>` ноль представляет `None`, а любой ненулевой шаблон — допустимый `Some(id)`. Проверить на этапе компиляции, что `size_of::<Option<TransactionShortId>>() == 4` и `size_of::<RowVersionHeader>() == 9`. [Требования Bytemuck к Pod](https://docs.rs/bytemuck/latest/bytemuck/trait.Pod.html) · [Требования к PodInOption](https://docs.rs/bytemuck/latest/bytemuck/trait.PodInOption.html).
+Использовать одну структуру `RowVersionHeader_DATA` в памяти и при сериализации. Для прозрачной обёртки `TransactionShortId` реализовать `ZeroableInOption` и `PodInOption` и задокументировать их инварианты: у `Option<TransactionShortId>` ноль представляет `None`, а любой ненулевой шаблон — допустимый `Some(id)`. Проверить на этапе компиляции, что `size_of::<Option<TransactionShortId>>() == 4` и `size_of::<RowVersionHeader_DATA>() == 9`. [Требования Bytemuck к Pod](https://docs.rs/bytemuck/latest/bytemuck/trait.Pod.html) · [Требования к PodInOption](https://docs.rs/bytemuck/latest/bytemuck/trait.PodInOption.html).
 
-Перед записью сформировать копию `RowVersionHeader` в порядке байтов линии. Если он совпадает с порядком платформы, значения ID сохраняются. Если отличается, в обоих ID поменять порядок байтов, сохраняя `None` и байт флагов. Записать всю копию через `bytemuck::bytes_of`. При чтении получить `RowVersionHeader` из среза через `bytemuck::try_pod_read_unaligned`, затем выполнить обратное преобразование. Поля упакованной структуры читать по значению, чтобы не создавать ссылки с нарушенным выравниванием. Проверять отсутствие ID создателя и зарезервированные биты после чтения. [Документация try_pod_read_unaligned](https://docs.rs/bytemuck/latest/bytemuck/fn.try_pod_read_unaligned.html).
+Перед записью сформировать копию `RowVersionHeader_DATA` в порядке байтов линии. Если он совпадает с порядком платформы, значения ID сохраняются. Если отличается, в обоих ID поменять порядок байтов, сохраняя `None` и байт флагов. Записать всю копию через `bytemuck::bytes_of`. При чтении получить `RowVersionHeader_DATA` из среза через `bytemuck::try_pod_read_unaligned`, затем выполнить обратное преобразование. Поля упакованной структуры читать по значению, чтобы не создавать ссылки с нарушенным выравниванием. Проверять отсутствие ID создателя и зарезервированные биты после чтения. [Документация try_pod_read_unaligned](https://docs.rs/bytemuck/latest/bytemuck/fn.try_pod_read_unaligned.html).
 
 `PhysicalTable` передаёт `data_byte_order` открытой линии при чтении, добавлении версии, изменении заголовка и обходе кортежей для очистки. Порядок байтов структуры колонок, смещений в теле кортежа и заголовков сегментов задаётся их собственными форматами. Преобразование порядка байтов описать исчерпывающим разбором полей и полным структурным литералом. При добавлении поля компилятор потребует явно определить, как его преобразовывать, а Bytemuck будет читать и записывать структуру целиком.
 
@@ -78,9 +78,9 @@ use std::io;
 use db7_common::ByteOrder;
 
 #[expect(non_upper_case_globals, reason = "keeps the type name in the size constant")]
-const RowVersionHeader_SIZE_BYTES: usize = size_of::<RowVersionHeader>();
+const RowVersionHeader_SIZE_BYTES: usize = size_of::<RowVersionHeader_DATA>();
 
-impl RowVersionHeader {
+impl RowVersionHeader_DATA {
   fn convert_byte_order(self, order: ByteOrder) -> Self {
     if order == ByteOrder::NATIVE {
       return self;
@@ -149,7 +149,7 @@ impl RowVersionHeader {
 
 ## 3. Остальные места ручной сериализации
 
-Применить к форматам из таблицы подход `RowVersionHeader`. Для каждой фиксированной записи использовать одну упакованную структуру с числовыми полями обычных типов, преобразовывать порядок байтов в её копии и кодировать или читать структуру целиком через Bytemuck. Сохранить расположение полей, порядок байтов, служебные значения и проверки каждого формата. Изменения формата версии строки и правил короткого ID описаны в пунктах 1 и 2.
+Применить к форматам из таблицы подход `RowVersionHeader_DATA`. Для каждой фиксированной записи использовать одну упакованную структуру с числовыми полями обычных типов, преобразовывать порядок байтов в её копии и кодировать или читать структуру целиком через Bytemuck. Сохранить расположение полей, порядок байтов, служебные значения и проверки каждого формата. Изменения формата версии строки и правил короткого ID описаны в пунктах 1 и 2.
 
 <a name="Т3.1"></a>
 
@@ -173,7 +173,7 @@ impl RowVersionHeader {
 
 ### 3.1 Примеры чтения и записи
 
-Для фиксированных записей использовать `#[repr(C, packed)]` и `#[derive(Pod, Zeroable)]` по примеру `RowVersionHeader`. Поля остаются `u16`, `u32`, `u64` или соответствующими знаковыми типами. Преобразование порядка байтов переставляет байты целых полей по значению, а `bytes_of` и `try_pod_read_unaligned` записывают и читают запись целиком. Для форматов с фиксированным порядком передавать `ByteOrder::LittleEndian`, для остальных брать порядок из метаданных. Проверить размеры структур на этапе компиляции.
+Для фиксированных записей использовать `#[repr(C, packed)]` и `#[derive(Pod, Zeroable)]` по примеру `RowVersionHeader_DATA`. Поля остаются `u16`, `u32`, `u64` или соответствующими знаковыми типами. Преобразование порядка байтов переставляет байты целых полей по значению, а `bytes_of` и `try_pod_read_unaligned` записывают и читают запись целиком. Для форматов с фиксированным порядком передавать `ByteOrder::LittleEndian`, для остальных брать порядок из метаданных. Проверить размеры структур на этапе компиляции.
 
 Массивы байтов остаются для данных, которые по формату являются байтами: сигнатур, UTF-8, резерва, карт присутствия и трёхбайтовых чисел. Дискриминант, для которого часть битовых комбинаций недопустима, читать как сырое целое и преобразовывать в перечисление после проверки. Публичные типы с проверенными полями, например `DataLineMeta` с типизированным `ByteOrder`, могут быть представлениями для API. Для прямого чтения используется одна структура двоичной записи с обычными числовыми полями. Дополнительные структуры с полями, где каждый `u32` заменён массивом из четырёх байтов, не нужны.
 
@@ -184,7 +184,7 @@ impl RowVersionHeader {
 ```rust
 #[repr(C, packed)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct DataLineMetaRecord {
+struct DataLineMetaRecord_DATA {
 
   struct_type: u16,
 
@@ -197,24 +197,24 @@ struct DataLineMetaRecord {
   segment_header_size_bytes: u16,
 }
 
-let record: DataLineMetaRecord = DataLineMetaRecord::from_meta(meta);
-let encoded: DataLineMetaRecord = record.convert_byte_order(ByteOrder::LittleEndian);
+let record: DataLineMetaRecord_DATA = DataLineMetaRecord_DATA::from_meta(meta);
+let encoded: DataLineMetaRecord_DATA = record.convert_byte_order(ByteOrder::LittleEndian);
 let bytes: &[u8] = bytemuck::bytes_of(&encoded);
-let restored: DataLineMetaRecord = bytemuck::try_pod_read_unaligned(bytes)?;
+let restored: DataLineMetaRecord_DATA = bytemuck::try_pod_read_unaligned(bytes)?;
 let meta: DataLineMeta = restored.convert_byte_order(ByteOrder::LittleEndian).into_meta()?;
 ```
 
-Для заголовка сегмента отдельно читать и писать типизированный 9-байтовый префикс `SegmentHeaderPrefix` и счётчик после резерва. Для двухбайтовых счётчиков и ссылок использовать `u16` и преобразование порядка байтов перед записью и после чтения. Трёхбайтовый little-endian ввод-вывод централизовать в `U24Bytes`. Например, `U24Bytes::new(0x012345)?` даёт `[0x45, 0x23, 0x01]`, а `get()` возвращает `0x012345`. При чтении заголовка проверять состояние, ссылку, счётчик и нулевой резерв, как сейчас. Пустой слот определяется по правилам пункта 2 после разбора смещений.
+Для заголовка сегмента отдельно читать и писать типизированный 9-байтовый префикс `SegmentHeaderPrefix_DATA` и счётчик после резерва. Для двухбайтовых счётчиков и ссылок использовать `u16` и преобразование порядка байтов перед записью и после чтения. Трёхбайтовый little-endian ввод-вывод централизовать в `U24Bytes_DATA`. Например, `U24Bytes_DATA::new(0x012345)?` даёт `[0x45, 0x23, 0x01]`, а `get()` возвращает `0x012345`. При чтении заголовка проверять состояние, ссылку, счётчик и нулевой резерв, как сейчас. Пустой слот определяется по правилам пункта 2 после разбора смещений.
 
 #### 3.1.2 Схема таблицы и тело кортежа
 
-Использовать фиксированные `SchemaHeader`, `ColumnDescriptor` и параметры `IntColumnParams`. Кодировать каждый дескриптор целиком, проверять общий размер и код типа при чтении. Например:
+Использовать фиксированные `SchemaHeader_DATA`, `ColumnDescriptor_DATA` и параметры `IntColumnParams_DATA`. Кодировать каждый дескриптор целиком, проверять общий размер и код типа при чтении. Например:
 
 ```rust
-let descriptor: ColumnDescriptor = ColumnDescriptor::from_type(ColumnType::Int32);
-let encoded: ColumnDescriptor = descriptor.convert_byte_order(ByteOrder::LittleEndian);
+let descriptor: ColumnDescriptor_DATA = ColumnDescriptor_DATA::from_type(ColumnType::Int32);
+let encoded: ColumnDescriptor_DATA = descriptor.convert_byte_order(ByteOrder::LittleEndian);
 let bytes: &[u8] = bytemuck::bytes_of(&encoded);
-let restored: ColumnDescriptor = bytemuck::try_pod_read_unaligned(bytes)?;
+let restored: ColumnDescriptor_DATA = bytemuck::try_pod_read_unaligned(bytes)?;
 let kind: ColumnType = restored.convert_byte_order(ByteOrder::LittleEndian).column_type()?;
 ```
 
@@ -248,18 +248,18 @@ let cursor: TransactionCursor = restored.payload.convert_byte_order(ByteOrder::L
 
 #### 3.1.5 Метаданные и заголовок записи WAL
 
-Описать `WalRecordRef` полями `u64` и `u32` в упакованной структуре, включить две такие ссылки в структуру метаданных. Код порядка байтов читается как `u8` до интерпретации других чисел. CRC рассчитывается и проверяется как в примере курсора, но поле суммы кодируется в порядке WAL.
+Описать `WalRecordRef_DATA` полями `u64` и `u32` в упакованной структуре, включить две такие ссылки в структуру метаданных. Код порядка байтов читается как `u8` до интерпретации других чисел. CRC рассчитывается и проверяется как в примере курсора, но поле суммы кодируется в порядке WAL.
 
 ```rust
 let order: ByteOrder = wal_metadata.options.byte_order;
-let header: WalRecordHeader = WalRecordHeader {
+let header: WalRecordHeader_DATA = WalRecordHeader_DATA {
   length_bytes: 10,
   record_type: 1,
 };
-let encoded: WalRecordHeader = header.convert_byte_order(order);
+let encoded: WalRecordHeader_DATA = header.convert_byte_order(order);
 let bytes: &[u8] = bytemuck::bytes_of(&encoded);
-let restored: WalRecordHeader = bytemuck::try_pod_read_unaligned(bytes)?;
-let decoded: WalRecordHeader = restored.convert_byte_order(order);
+let restored: WalRecordHeader_DATA = bytemuck::try_pod_read_unaligned(bytes)?;
+let decoded: WalRecordHeader_DATA = restored.convert_byte_order(order);
 let length: u32 = decoded.length_bytes;
 let kind: u16 = decoded.record_type;
 ```

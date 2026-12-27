@@ -4,7 +4,7 @@
 
 use std::{cmp::Ordering, io};
 
-use db7_storage::RowVersionHeader;
+use db7_storage::RowVersionHeader_DATA;
 use db7_tr::{TransactionShortId, TransactionState, TransactionStore};
 
 use crate::Snapshot;
@@ -66,7 +66,7 @@ pub(crate) async fn visible(
   store: &TransactionStore,
   snapshot: &Snapshot,
   own_root: Option<TransactionShortId>,
-  header: RowVersionHeader,
+  header: RowVersionHeader_DATA,
 ) -> io::Result<bool> {
   if !header.flags.created_by_transaction_id_frozen()
     && !change_visible(store, snapshot, own_root, header.created_by_transaction_id).await?

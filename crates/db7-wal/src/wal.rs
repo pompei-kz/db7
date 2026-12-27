@@ -13,8 +13,8 @@ use db7_fs::{FileMode, FileSystem, StorageFile};
 use db7_segment_cache_mirror::{Pin, SegmentCacheMirror, SegmentKey};
 
 use crate::{
-  WalMeta, WalOptions, WalRecord, WalRecordRef,
-  aa_wal::{HEADER_BYTES, WalRecordHeader, invalid},
+  WalMeta, WalOptions, WalRecord, WalRecordRef_DATA,
+  aa_wal::{HEADER_BYTES, WalRecordHeader_DATA, invalid},
   wal_meta,
 };
 
@@ -41,7 +41,7 @@ pub struct Wal {
   meta: WalMeta,
 
   /// Позиция добавления, включая записи, ещё не подтверждённые на диске.
-  end: WalRecordRef,
+  end: WalRecordRef_DATA,
 
   /// Признак прерванного изменения, после которого журнал требуется переоткрыть.
   interrupted: bool,
@@ -86,8 +86,8 @@ impl Wal {
     options.validate(cache.segment_memory_limit_bytes())?;
     let meta: WalMeta = WalMeta {
       options,
-      redo: WalRecordRef::default(),
-      durable_end: WalRecordRef::default(),
+      redo: WalRecordRef_DATA::default(),
+      durable_end: WalRecordRef_DATA::default(),
       generation: 0,
     };
     Self::acquire(directory.as_ref(), prefix.into(), Some(meta), cache).await
@@ -160,7 +160,7 @@ impl Wal {
   }
 
   /// Добавляет запись и возвращает ссылку на её начало. Для подтверждения записи вызовите [`Self::sync`].
-  pub async fn append(&mut self, record: &WalRecord) -> io::Result<WalRecordRef> {
+  pub async fn append(&mut self, record: &WalRecord) -> io::Result<WalRecordRef_DATA> {
     self.ensure_ready()?;
     let WalRecord::DemoBytes(payload): &WalRecord = record;
     let size: u32 = self.meta.options.segment_size_bytes;
@@ -169,9 +169,9 @@ impl Wal {
       .and_then(|length: u32| length.checked_add(HEADER_BYTES as u32))
       .filter(|&length: &u32| length <= size)
       .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "WAL record exceeds segment size"))?;
-    let start: WalRecordRef = self.end;
-    let end: WalRecordRef = start.advance(length_bytes as usize, size)?;
-    let header: WalRecordHeader = WalRecordHeader {
+    let start: WalRecordRef_DATA = self.end;
+    let end: WalRecordRef_DATA = start.advance(length_bytes as usize, size)?;
+    let header: WalRecordHeader_DATA = WalRecordHeader_DATA {
       length_bytes,
       record_type: 1,
     };
@@ -180,7 +180,7 @@ impl Wal {
     bytes.extend_from_slice(payload);
 
     self.interrupted = true;
-    let mut position: WalRecordRef = start;
+    let mut position: WalRecordRef_DATA = start;
     let mut remaining: &[u8] = &bytes;
     while !remaining.is_empty() {
       let offset: usize = position.offset_in_segment as usize;
@@ -203,7 +203,7 @@ impl Wal {
 
   /// Синхронизирует записи и возвращает исключающую границу подтверждённого журнала.
   /// Изменение данных БД можно публиковать после подтверждения соответствующей записи.
-  pub async fn sync(&mut self) -> io::Result<WalRecordRef> {
+  pub async fn sync(&mut self) -> io::Result<WalRecordRef_DATA> {
     self.ensure_ready()?;
     if self.meta.durable_end < self.end {
       self.interrupted = true;
@@ -224,7 +224,7 @@ impl Wal {
 
   /// Считывает подтверждённую запись по WALRR и возвращает запись и позицию следующей.
   /// Возвращает `None` на подтверждённой границе журнала.
-  pub async fn read_next(&self, position: WalRecordRef) -> io::Result<Option<(WalRecord, WalRecordRef)>> {
+  pub async fn read_next(&self, position: WalRecordRef_DATA) -> io::Result<Option<(WalRecord, WalRecordRef_DATA)>> {
     let size: u32 = self.meta.options.segment_size_bytes;
     if position.offset_in_segment >= size || position > self.meta.durable_end {
       return Err(invalid("WAL record reference is outside the confirmed range"));
@@ -233,21 +233,21 @@ impl Wal {
       return Ok(None);
     }
     let mut bytes: [u8; HEADER_BYTES] = [0; HEADER_BYTES];
-    let payload_start: WalRecordRef = self.read_bytes(position, &mut bytes).await?;
-    let header: WalRecordHeader = WalRecordHeader::decode(bytes, self.meta.options.byte_order, size)?;
+    let payload_start: WalRecordRef_DATA = self.read_bytes(position, &mut bytes).await?;
+    let header: WalRecordHeader_DATA = WalRecordHeader_DATA::decode(bytes, self.meta.options.byte_order, size)?;
     let payload_size: usize = header.length_bytes as usize - HEADER_BYTES;
     if payload_start.advance(payload_size, size)? > self.meta.durable_end {
       return Err(invalid("incomplete WAL record in confirmed range"));
     }
     let mut payload: Vec<u8> = vec![0; payload_size];
-    let next: WalRecordRef = self.read_bytes(payload_start, &mut payload).await?;
+    let next: WalRecordRef_DATA = self.read_bytes(payload_start, &mut payload).await?;
     Ok(Some((WalRecord::DemoBytes(payload), next)))
   }
 
   /// Передаёт подтверждённые записи обработчику от Redo WALRR до конца журнала.
   /// При ошибке обработчика повтор останавливается без изменения Redo WALRR.
-  pub async fn replay(&self, mut apply: impl FnMut(WalRecordRef, WalRecord) -> io::Result<()>) -> io::Result<()> {
-    let mut position: WalRecordRef = self.meta.redo;
+  pub async fn replay(&self, mut apply: impl FnMut(WalRecordRef_DATA, WalRecord) -> io::Result<()>) -> io::Result<()> {
+    let mut position: WalRecordRef_DATA = self.meta.redo;
     while let Some((record, next)) = self.read_next(position).await? {
       apply(position, record)?;
       position = next;
@@ -258,8 +258,8 @@ impl Wal {
   /// Подтверждает журнал, синхронизирует всё зеркало и вызывает `flush_metadata` для оставшихся метаданных БД.
   /// Вызывающая сторона удерживает барьер изменений БД до завершения вызова.
   /// Опорная ссылка продвигается только после успеха обоих сбросов.
-  pub async fn checkpoint(&mut self, flush_metadata: impl AsyncFnOnce() -> io::Result<()>) -> io::Result<WalRecordRef> {
-    let end: WalRecordRef = self.sync().await?;
+  pub async fn checkpoint(&mut self, flush_metadata: impl AsyncFnOnce() -> io::Result<()>) -> io::Result<WalRecordRef_DATA> {
+    let end: WalRecordRef_DATA = self.sync().await?;
     self.cache.flush_all().await?;
     flush_metadata().await?;
     if self.meta.redo < end {
@@ -277,7 +277,7 @@ impl Wal {
     Ok(())
   }
 
-  fn key(&self, position: WalRecordRef) -> io::Result<SegmentKey> {
+  fn key(&self, position: WalRecordRef_DATA) -> io::Result<SegmentKey> {
     let per_file: u64 = self.meta.options.segment_count_on_file.into();
     let size: u64 = self.meta.options.segment_size_bytes.into();
     let file: u64 = position.segment_index / per_file;
@@ -317,9 +317,9 @@ impl Wal {
     .await
   }
 
-  async fn read_bytes(&self, mut position: WalRecordRef, mut bytes: &mut [u8]) -> io::Result<WalRecordRef> {
+  async fn read_bytes(&self, mut position: WalRecordRef_DATA, mut bytes: &mut [u8]) -> io::Result<WalRecordRef_DATA> {
     let size: u32 = self.meta.options.segment_size_bytes;
-    let end: WalRecordRef = position.advance(bytes.len(), size)?;
+    let end: WalRecordRef_DATA = position.advance(bytes.len(), size)?;
     if end > self.meta.durable_end {
       return Err(invalid("incomplete WAL record in confirmed range"));
     }
@@ -338,7 +338,7 @@ impl Wal {
     Ok(end)
   }
 
-  async fn publish(&mut self, redo: WalRecordRef, durable_end: WalRecordRef) -> io::Result<()> {
+  async fn publish(&mut self, redo: WalRecordRef_DATA, durable_end: WalRecordRef_DATA) -> io::Result<()> {
     let generation: u64 = self
       .meta
       .generation
