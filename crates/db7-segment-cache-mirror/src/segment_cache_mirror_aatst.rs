@@ -21,7 +21,9 @@ async fn get__shares_slot_and_waits_for_budget() -> io::Result<()> {
   fs.write(&path, [1, 2, 3, 4, 5, 6, 7, 8])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
 
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 4, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 4, fs.clone()));
   let first: SegmentKey = key(0);
   let second: SegmentKey = key(4);
 
@@ -59,7 +61,9 @@ async fn get__evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io
   fs.write(&path, [0; 12])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
 
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 8, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 8, fs.clone()));
   let first: SegmentKey = key(0);
   let second: SegmentKey = key(4);
   let third: SegmentKey = key(8);
@@ -95,7 +99,9 @@ async fn get__keeps_dirty_slots_and_releases_failed_read_reservations() -> io::R
   fs.write(&path, [0; 8])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
 
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 4, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 4, fs.clone()));
   let first: SegmentKey = key(0);
   let second: SegmentKey = key(4);
   let beyond_end: SegmentKey = key(8);
@@ -135,7 +141,9 @@ async fn request__releases_reservations_and_restores_candidates_when_cancelled()
   fs.write(&path, [0; 8])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
 
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 4, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 4, fs.clone()));
   let first: SegmentKey = key(0);
   let second: SegmentKey = key(4);
 
@@ -188,11 +196,8 @@ async fn get__evicts_oldest_slot_when_access_counts_match() -> io::Result<()> {
   // Задаём лимит памяти в 8 байт, чтобы в зеркало помещались только два сегмента по 4 байта.
   let segment_memory_limit_bytes: usize = 8;
   // Создаём зеркало с заданным лимитом памяти.
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(
-    fs.directory(),
-    segment_memory_limit_bytes,
-    fs.clone(),
-  )?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, segment_memory_limit_bytes, fs.clone()));
 
   // Формируем ключ сегмента со смещением 0, который загрузим первым.
   let older: SegmentKey = key(0);

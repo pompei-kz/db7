@@ -17,7 +17,8 @@ use support::{FailingDirectorySync, options};
 async fn crosses_file_boundaries_and_preserves_record_order() -> io::Result<()> {
   for order in [ByteOrder::LittleEndian, ByteOrder::BigEndian] {
     let fs: Arc<MemoryFileSystem> = Arc::default();
-    let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 16, fs.clone())?);
+    let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+    let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 16, fs.clone()));
     let mut wal: Wal = Wal::create_default(fs.directory(), options(order), cache.clone()).await?;
 
     let first: WalRecord = WalRecord::DemoBytes(vec![7; 8]);
@@ -84,7 +85,8 @@ async fn crosses_file_boundaries_and_preserves_record_order() -> io::Result<()> 
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn open__ignores_unconfirmed_tail_and_reuses_its_address() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 16, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 16, fs.clone()));
   let mut wal: Wal = Wal::create(fs.directory(), "journal", options(ByteOrder::LittleEndian), cache.clone()).await?;
   let first: WalRecord = WalRecord::DemoBytes(vec![0; 10]);
   let unconfirmed: WalRecord = WalRecord::DemoBytes(vec![1; 8]);
@@ -129,7 +131,8 @@ async fn open__ignores_unconfirmed_tail_and_reuses_its_address() -> io::Result<(
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn checkpoint__publishes_redo_only_after_successful_flush() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 32, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 32, fs.clone()));
   let mut wal: Wal = Wal::create(fs.directory(), "WL", options(ByteOrder::BigEndian), cache.clone()).await?;
   let record: WalRecord = WalRecord::DemoBytes(vec![42; 2]);
   wal.append(&record).await?;
@@ -167,7 +170,8 @@ async fn checkpoint__publishes_redo_only_after_successful_flush() -> io::Result<
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn read_next__rejects_truncated_confirmed_record() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 16, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 16, fs.clone()));
   let mut wal: Wal = Wal::create(fs.directory(), "WL", options(ByteOrder::LittleEndian), cache.clone()).await?;
   let start: WalRecordRef_DATA = wal.append(&WalRecord::DemoBytes(vec![1])).await?;
   wal.sync().await?;
@@ -194,7 +198,8 @@ async fn read_next__rejects_truncated_confirmed_record() -> io::Result<()> {
 async fn sync__keeps_old_end_when_publication_is_interrupted() -> io::Result<()> {
   let fs: Arc<FailingDirectorySync> = Arc::default();
   let directory: &Path = fs.inner.directory();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(directory, 16, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(directory, fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 16, fs.clone()));
   let mut wal: Wal = Wal::create(directory, "WL", options(ByteOrder::LittleEndian), cache.clone()).await?;
   let record: WalRecord = WalRecord::DemoBytes(vec![7]);
   let start: WalRecordRef_DATA = wal.append(&record).await?;
@@ -224,7 +229,8 @@ async fn sync__keeps_old_end_when_publication_is_interrupted() -> io::Result<()>
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn checkpoint__flushes_non_wal_slots_before_advancing_redo() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 32, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 32, fs.clone()));
   let mut wal: Wal = Wal::create(fs.directory(), "WL", options(ByteOrder::LittleEndian), cache.clone()).await?;
   wal.append(&WalRecord::DemoBytes(vec![42])).await?;
   let confirmed: WalRecordRef_DATA = wal.sync().await?;
@@ -279,13 +285,16 @@ async fn uses_database_prefix_for_wal_files() -> io::Result<()> {
 
   //
   //
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 16, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 16, fs.clone()));
   let mut wal: Wal = Wal::create_for_database(options(ByteOrder::LittleEndian), cache).await?;
   let start: WalRecordRef_DATA = wal.append(&WalRecord::DemoBytes(vec![1])).await?;
   wal.sync().await?;
   drop(wal);
 
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 16, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 16, fs.clone()));
   let reopened: Wal = Wal::open_for_database(cache).await?;
   let record: Option<(WalRecord, WalRecordRef_DATA)> = reopened.read_next(start).await?;
   //

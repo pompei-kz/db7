@@ -11,7 +11,8 @@ use super::*;
 async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Result<()> {
   let data_line_id: DataLineId = DataLineId::new(0);
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 8192, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 8192, fs.clone()));
   let table: PhysicalTable = PhysicalTable::create(fs.directory(), data_line_id, LineOptions::default(), cache.clone()).await?;
   drop(table);
 

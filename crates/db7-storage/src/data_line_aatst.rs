@@ -21,7 +21,8 @@ use support::options;
 #[tokio::test]
 async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 2048, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 2048, fs.clone()));
 
   let expected_structure: PathBuf = fs.directory().join("75.struct");
 
@@ -89,7 +90,8 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
 async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Result<()> {
   for size in [65_536, 131_072] {
     let fs: Arc<MemoryFileSystem> = Arc::default();
-    let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), size, fs.clone())?);
+    let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+    let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, size, fs.clone()));
 
     let mut table: PhysicalTable = PhysicalTable::create(
       fs.directory(),
@@ -142,7 +144,8 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated_segments() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 1024, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
 
   let mut table: PhysicalTable = PhysicalTable::create(fs.directory(), DataLineId::new(4), options(), cache.clone()).await?;
   for _ in 0..3 {
@@ -183,7 +186,8 @@ async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn open__rejects_simultaneous_ownership_and_truncated_meta() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 1024, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
 
   let table: PhysicalTable = PhysicalTable::create(fs.directory(), DataLineId::new(1), options(), cache.clone()).await?;
 

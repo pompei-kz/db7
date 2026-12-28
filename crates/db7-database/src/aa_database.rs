@@ -9,7 +9,7 @@ use std::{
 
 use db7_fs::FileSystem;
 
-use crate::{DatabaseFilePrefixes, database_meta};
+use crate::{DatabaseFilePrefixes, DatabaseOpenError, database_meta};
 
 /// Параметры экземпляра БД, общие для её модулей.
 #[rustfmt::skip]
@@ -41,10 +41,22 @@ impl Database {
   }
 
   /// Открывает параметры БД из существующего файла db.meta.
-  pub fn open(root: impl AsRef<Path>, file_system: &dyn FileSystem) -> io::Result<Self> {
-    let root: PathBuf = Self::absolute_root(root.as_ref(), file_system)?;
-    let prefixes: DatabaseFilePrefixes = database_meta::read(&root, file_system)?;
+  pub fn open(root: impl AsRef<Path>, file_system: &dyn FileSystem) -> Result<Self, DatabaseOpenError> {
+    let root: PathBuf = Self::absolute_root(root.as_ref(), file_system).map_err(DatabaseOpenError::root)?;
+    let prefixes: DatabaseFilePrefixes = database_meta::read(&root, file_system).map_err(DatabaseOpenError::metadata)?;
     Ok(Self { root, prefixes })
+  }
+
+  /// Открывает сохранённые параметры БД или использует стандартные, если файл метаданных отсутствует.
+  /// Не записывает файл метаданных; остальные ошибки открытия передаются вызывающему коду.
+  pub fn open_or_new(root: impl AsRef<Path>, file_system: &dyn FileSystem) -> io::Result<Self> {
+    let root: &Path = root.as_ref();
+    match Self::open(root, file_system) {
+      Ok(database) => Ok(database),
+      Err(DatabaseOpenError::MetadataNotFound(_)) => Self::new(root, file_system),
+      Err(error @ DatabaseOpenError::RootNotFound(_)) => Err(error.into()),
+      Err(DatabaseOpenError::Other(error)) => Err(error),
+    }
   }
 
   /// Возвращает префиксы файлов WAL и транзакций.
@@ -65,3 +77,7 @@ impl Database {
     &self.root
   }
 }
+
+#[cfg(test)]
+#[path = "aa_database_aatst.rs"]
+mod tests;

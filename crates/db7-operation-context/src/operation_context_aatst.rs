@@ -37,7 +37,8 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
 
   // Подготовка 1. Создаём WAL, структуру таблицы и две исходные строки в файловой системе ОЗУ.
   {
-    let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 1024, fs.clone())?);
+    let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
+    let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
     let _wal: Wal = Wal::create_for_database(
       WalOptions {
         segment_size_bytes: 1024,
@@ -76,7 +77,8 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   }
 
   // Подготовка 2. Открываем подготовленные файлы через новое зеркало и создаём операционную.
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 1024, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
   let mut wal: Wal = Wal::open_for_database(cache.clone()).await?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
   let table: PhysicalTable = PhysicalTable::open(root, data_line_id, cache).await?;
@@ -110,7 +112,9 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   drop(context);
   drop(db);
 
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 1024, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
+
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
   let table: PhysicalTable = PhysicalTable::open(root, data_line_id, cache.clone()).await?;
   let (old_header, old_body): (RowVersionHeader_DATA, Vec<u8>) = table.read(original).await?;
   let (new_header, new_body): (RowVersionHeader_DATA, Vec<u8>) = table.read(replacement).await?;
@@ -173,7 +177,8 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
 async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let root: &std::path::Path = fs.directory();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 1024, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
   let mut transactions: TransactionStore = TransactionStore::create(
     cache.clone(),
     TransactionOptions {
@@ -279,7 +284,8 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
 async fn preserves_snapshot_after_commit_and_hides_rolled_back_versions() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let root: &std::path::Path = fs.directory();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(root, 8192, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 8192, fs.clone()));
   let store: TransactionStore = TransactionStore::create(cache.clone(), TransactionOptions::default()).await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(store));
   db.register_table(PhysicalTable::create(root, DataLineId::new(75), LineOptions::default(), cache).await?)

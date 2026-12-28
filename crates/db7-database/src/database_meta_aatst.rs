@@ -81,7 +81,7 @@ fn open__rejects_prefix_without_terminator() -> io::Result<()> {
 
   //
   //
-  let error: Option<io::Error> = Database::open(fs.directory(), &fs).err();
+  let error: Option<io::Error> = Database::open(fs.directory(), &fs).err().map(io::Error::from);
   //
   //
 

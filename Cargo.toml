@@ -8,6 +8,7 @@ members = [
   "crates/db7-cli",
   "crates/db7-common",
   "crates/db7-database",
+  "crates/db7-err",
   "crates/db7-fs",
   "crates/db7-operation-context",
   "crates/db7-segment-cache-mirror",

@@ -23,7 +23,8 @@ async fn packs_states_and_parents_and_reopens_without_reusing_ids() -> io::Resul
     wal_prefix: "WL".into(),
   };
   Database::create(fs.directory(), prefixes, fs.as_ref())?;
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 4, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 4, fs.clone()));
   let mut store: TransactionStore = TransactionStore::create(cache.clone(), test_options()).await?;
   let unissued: TransactionFullId = TransactionFullId {
     epoch: 0,
@@ -84,7 +85,8 @@ async fn packs_states_and_parents_and_reopens_without_reusing_ids() -> io::Resul
 #[tokio::test]
 async fn requires_reuse_barrier_and_preserves_epoch_after_reopen() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 4, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 4, fs.clone()));
   let mut store: TransactionStore = TransactionStore::create(cache.clone(), test_options()).await?;
   let old: TransactionFullId = store.begin(None).await?;
   store.set_state(old, TransactionState::Committed).await?;
@@ -134,7 +136,8 @@ async fn requires_reuse_barrier_and_preserves_epoch_after_reopen() -> io::Result
 async fn begin__restores_last_confirmed_boundary_after_io_failure() -> io::Result<()> {
   for fault in [1, 2] {
     let fs: Arc<FailingFileSystem> = Arc::default();
-    let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.inner.directory(), 4, fs.clone())?);
+    let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.inner.directory(), fs.as_ref())?);
+    let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 4, fs.clone()));
     let mut store: TransactionStore = TransactionStore::create(cache.clone(), test_options()).await?;
     let confirmed: TransactionFullId = store.begin(None).await?;
     store.set_state(confirmed, TransactionState::Committed).await?;
@@ -171,7 +174,8 @@ async fn begin__restores_last_confirmed_boundary_after_io_failure() -> io::Resul
 #[tokio::test]
 async fn wraps_short_ids_without_retiring_the_high_zone() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_file_system(fs.directory(), 4, fs.clone())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 4, fs.clone()));
   let mut store: TransactionStore = TransactionStore::create(cache.clone(), test_options()).await?;
   fs.write(fs.directory().join("tr.state.268435455"), [0; 4])?;
   store.publish(0, TransactionShortId::new(u32::MAX - 1)).await?;

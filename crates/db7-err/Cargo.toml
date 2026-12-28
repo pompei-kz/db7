@@ -1,0 +1,4 @@
+[package]
+name = "db7-err"
+version.workspace = true
+edition.workspace = true

@@ -348,8 +348,13 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "db7-common",
+ "db7-err",
  "db7-fs",
 ]
+
+[[package]]
+name = "db7-err"
+version = "0.1.0"
 
 [[package]]
 name = "db7-fs"
@@ -402,6 +407,7 @@ dependencies = [
  "blocking",
  "bytemuck",
  "db7-common",
+ "db7-database",
  "db7-fs",
  "db7-segment-cache-mirror",
  "db7-tr",

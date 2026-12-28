@@ -13,7 +13,7 @@ use async_lock::RwLock;
 use event_listener::Event;
 
 use db7_database::Database;
-use db7_fs::{FileMode, FileSystem, OsFileSystem, StorageFile};
+use db7_fs::{FileMode, FileSystem, StorageFile};
 
 /// Ключ сегмента в кеше. Объединяет идентификатор открытия линии, путь от корня БД и смещение в файле.
 ///
@@ -150,29 +150,6 @@ pub struct SegmentCacheMirror {
 }
 
 impl SegmentCacheMirror {
-  /// Создаёт пустое зеркало для существующего каталога `database_root` в файловой системе ОС.
-  ///
-  /// `segment_memory_limit_bytes` задаёт общий лимит памяти в байтах для буферов и резервов под загрузку.
-  pub fn new(database_root: impl AsRef<Path>, segment_memory_limit_bytes: usize) -> io::Result<Self> {
-    Self::with_file_system(database_root, segment_memory_limit_bytes, Arc::new(OsFileSystem))
-  }
-
-  /// Создаёт зеркало с указанной файловой системой и лимитом памяти для сегментов.
-  /// Читает сохранённые параметры БД при наличии db.meta. Возвращает ошибку при неверных метаданных или недоступном каталоге.
-  pub fn with_file_system(
-    database_root: impl AsRef<Path>,
-    segment_memory_limit_bytes: usize,
-    file_system: Arc<dyn FileSystem>,
-  ) -> io::Result<Self> {
-    let database_root: &Path = database_root.as_ref();
-    let database: Arc<Database> = Arc::new(match Database::open(database_root, file_system.as_ref()) {
-      Ok(database) => database,
-      Err(error) if error.kind() == io::ErrorKind::NotFound => Database::new(database_root, file_system.as_ref())?,
-      Err(error) => return Err(error),
-    });
-    Ok(Self::with_database(database, segment_memory_limit_bytes, file_system))
-  }
-
   /// Создаёт зеркало с общими параметрами БД, лимитом памяти в байтах и файловой системой этой БД.
   pub fn with_database(database: Arc<Database>, segment_memory_limit_bytes: usize, file_system: Arc<dyn FileSystem>) -> Self {
     Self {
