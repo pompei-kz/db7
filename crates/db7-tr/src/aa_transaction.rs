@@ -2,6 +2,8 @@
 //!
 //! Различает короткий адрес слота и полный идентификатор, содержащий эпоху выдачи.
 
+use db7_err::p;
+
 use std::{cmp::Ordering, io, num::NonZeroU32};
 
 /// Короткий идентификатор транзакции, допустимый в диапазоне 1..=u32::MAX.
@@ -53,7 +55,24 @@ impl TransactionShortId {
   pub fn compare(self, other: Self, overlapping: bool) -> io::Result<Ordering> {
     if overlapping {
       if !(self.is_low() || self.is_high()) || !(other.is_low() || other.is_high()) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "transaction ID outside rollover zones"));
+        return Err(db7_err::with_parameters(
+          db7_err::new(
+            p!(T5K9qx3VTv),
+            db7_err::ErrorCode::TransactionIdOutsideRolloverZones,
+            io::ErrorKind::InvalidData,
+            "transaction ID outside rollover zones",
+          ),
+          [
+            db7_err::ErrorParameter::Unsigned {
+              name: "transaction_id",
+              value: self.get().into(),
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "other_transaction_id",
+              value: other.get().into(),
+            },
+          ],
+        ));
       }
       if self.is_high() != other.is_high() {
         return Ok(other.is_high().cmp(&self.is_high()));
@@ -134,7 +153,28 @@ impl TransactionOptions {
       || self.segment_count_in_file == 0
       || self.segment_size_bytes as usize > memory_limit
     {
-      return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid transaction segment geometry"));
+      return Err(db7_err::with_parameters(
+        db7_err::new(
+          p!(aqOacZH6uJ),
+          db7_err::ErrorCode::InvalidTransactionSegmentGeometry,
+          io::ErrorKind::InvalidInput,
+          "invalid transaction segment geometry",
+        ),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "segment_size",
+            value: self.segment_size_bytes.into(),
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "segments_per_file",
+            value: self.segment_count_in_file.into(),
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "memory_limit",
+            value: memory_limit as u64,
+          },
+        ],
+      ));
     }
     Ok(())
   }

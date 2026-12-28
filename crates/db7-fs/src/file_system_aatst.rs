@@ -6,6 +6,28 @@ use std::{ffi::OsString, fs, io, path::PathBuf};
 
 use super::{FileMode, FileSystem, OsFileSystem, StorageFile};
 
+/// Проверяет код и путь в ошибке открытия отсутствующего файла.
+#[test]
+#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+fn open__reports_missing_file_code_and_path() -> io::Result<()> {
+  let directory: tempfile::TempDir = tempfile::tempdir()?;
+  let path: PathBuf = directory.path().join("missing");
+  let file_system: OsFileSystem = OsFileSystem;
+
+  //
+  //
+  let error: io::Error = file_system.open(&path, FileMode::Read).err().unwrap();
+  //
+  //
+
+  assert_eq!(error.kind(), io::ErrorKind::NotFound);
+  let detail: &db7_err::DbError = db7_err::find_db_error(&error).unwrap();
+  assert_eq!(detail.code(), db7_err::ErrorCode::IoNotFound);
+  assert!(matches!(&detail.parameters()[0], db7_err::ErrorParameter::Path { name: "path", value } if value == &path));
+  assert!(error.to_string().contains(&path.display().to_string()));
+  Ok(())
+}
+
 /// Проверяет запись и чтение со смещением, нули после расширения и ошибку чтения с конца файла.
 #[test]
 fn writes_and_reads_real_file_at_offsets() -> io::Result<()> {
@@ -34,7 +56,20 @@ fn writes_and_reads_real_file_at_offsets() -> io::Result<()> {
   assert_eq!(&bytes, b"\0abc");
   assert_eq!(fs::read(path)?, b"\0\0abc\0");
 
-  assert_eq!(end_of_file.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+  let end_of_file: io::Error = end_of_file.unwrap_err();
+  assert_eq!(end_of_file.kind(), io::ErrorKind::UnexpectedEof);
+  let detail: &db7_err::DbError = db7_err::find_db_error(&end_of_file).unwrap();
+  assert_eq!(detail.code(), db7_err::ErrorCode::IoUnexpectedEof);
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Unsigned { name: "offset", value: 6 })
+  );
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Unsigned { name: "size", value: 1 })
+  );
   Ok(())
 }
 

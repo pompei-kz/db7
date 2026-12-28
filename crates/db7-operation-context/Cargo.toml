@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+db7-err = { path = "../db7-err" }
 async-lock = "3"
 db7-database = { path = "../db7-database" }
 db7-segment-cache-mirror = { path = "../db7-segment-cache-mirror" }

@@ -2,6 +2,8 @@
 //!
 //! Управляет выдачей идентификаторов, состояниями и родителями через общее зеркало сегментов.
 
+use db7_err::p;
+
 use std::{io, path::PathBuf, sync::Arc};
 
 use db7_database::{Database, TransactionCursor};
@@ -111,14 +113,25 @@ impl TransactionStore {
         if create.is_some() {
           let states: String = format!("{prefix}.state.");
           let parents: String = format!("{prefix}.parent.");
-          for name in fs.read_dir_names(&root)? {
+          for name in fs
+            .read_dir_names(&root)
+            .map_err(|error: io::Error| db7_err::with_path(p!(KvQy4vnifs), error, &root))?
+          {
             if name
               .to_str()
               .is_some_and(|name: &str| name.starts_with(&states) || name.starts_with(&parents))
             {
-              return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "transaction segment files already exist",
+              return Err(db7_err::with_parameter(
+                db7_err::new(
+                  p!(jxXJFdPzmm),
+                  db7_err::ErrorCode::TransactionSegmentFilesAlreadyExist,
+                  io::ErrorKind::AlreadyExists,
+                  "transaction segment files already exist",
+                ),
+                db7_err::ErrorParameter::Path {
+                  name: "path",
+                  value: root.join(&name),
+                },
               ));
             }
           }
@@ -128,17 +141,41 @@ impl TransactionStore {
         } else {
           FileMode::ReadWrite
         };
-        let lease: Box<dyn StorageFile> = fs.open(&path, mode)?;
-        lease.try_lock()?;
+        let lease: Box<dyn StorageFile> = fs
+          .open(&path, mode)
+          .map_err(|error: io::Error| db7_err::with_path(p!(yDCjF1JWTp), error, &path))?;
+        lease
+          .try_lock()
+          .map_err(|error: io::Error| db7_err::with_path(p!(Rmid1MZEj2), error, &path))?;
         let mut meta: TransactionMeta = if let Some(meta) = create {
-          transaction_meta::store(lease.as_ref(), meta)?;
-          fs.sync_directory(&root)?;
+          transaction_meta::store(lease.as_ref(), meta).map_err(|error: io::Error| {
+            db7_err::with_parameter(
+              error,
+              db7_err::ErrorParameter::Path {
+                name: "path",
+                value: path.clone(),
+              },
+            )
+          })?;
+          fs.sync_directory(&root)
+            .map_err(|error: io::Error| db7_err::with_path(p!(FWj7jXmfmv), error, &root))?;
           meta
         } else {
-          transaction_meta::load(lease.as_ref())?
+          transaction_meta::load(lease.as_ref()).map_err(|error: io::Error| {
+            db7_err::with_parameter(
+              error,
+              db7_err::ErrorParameter::Path {
+                name: "path",
+                value: path.clone(),
+              },
+            )
+          })?
         };
         let cursor_path: PathBuf = root.join("db.meta");
-        let cursor_file: Box<dyn StorageFile> = match fs.open(&cursor_path, FileMode::ReadWrite) {
+        let cursor_file: Box<dyn StorageFile> = match fs
+          .open(&cursor_path, FileMode::ReadWrite)
+          .map_err(|error: io::Error| db7_err::with_path(p!(Lnisjna1RT), error, &cursor_path))
+        {
           Ok(file) => file,
           Err(error) if error.kind() == io::ErrorKind::NotFound => {
             Database::create(
@@ -149,25 +186,73 @@ impl TransactionStore {
               },
               fs.as_ref(),
             )?;
-            fs.open(&cursor_path, FileMode::ReadWrite)?
+            fs.open(&cursor_path, FileMode::ReadWrite)
+              .map_err(|error: io::Error| db7_err::with_path(p!(Bwgu9s1s0b), error, &cursor_path))?
           }
           Err(error) => return Err(error),
         };
-        cursor_file.try_lock()?;
-        let cursor: TransactionCursor = match TransactionCursor::load(cursor_file.as_ref())? {
+        cursor_file
+          .try_lock()
+          .map_err(|error: io::Error| db7_err::with_path(p!(mdopyTJXzQ), error, &cursor_path))?;
+        let cursor: TransactionCursor = match TransactionCursor::load(cursor_file.as_ref()).map_err(|error: io::Error| {
+          db7_err::with_parameter(
+            error,
+            db7_err::ErrorParameter::Path {
+              name: "path",
+              value: cursor_path.clone(),
+            },
+          )
+        })? {
           Some(cursor) if create.is_none() => cursor,
-          Some(_) => return Err(invalid("transaction cursor already exists")),
-          None if cursor_file.size_bytes()? <= 37 => {
+          Some(_) => {
+            return Err(db7_err::with_parameter(
+              invalid(
+                p!(mtlgaQJPuY),
+                db7_err::ErrorCode::TransactionCursorAlreadyExists,
+                "transaction cursor already exists",
+              ),
+              db7_err::ErrorParameter::Path {
+                name: "path",
+                value: cursor_path.clone(),
+              },
+            ));
+          }
+          None
+            if cursor_file
+              .size_bytes()
+              .map_err(|error: io::Error| db7_err::with_path(p!(nxByAgWaQT), error, &cursor_path))?
+              <= 37 =>
+          {
             let cursor: TransactionCursor = TransactionCursor {
               epoch: meta.epoch,
               last: meta.last.map_or(0, TransactionShortId::get),
               overlapping: false,
               generation: 0,
             };
-            cursor.store(cursor_file.as_ref())?;
+            cursor.store(cursor_file.as_ref()).map_err(|error: io::Error| {
+              db7_err::with_parameter(
+                error,
+                db7_err::ErrorParameter::Path {
+                  name: "path",
+                  value: cursor_path.clone(),
+                },
+              )
+            })?;
             cursor
           }
-          None => return Err(invalid("no valid transaction cursor in database metadata")),
+          None => {
+            return Err(db7_err::with_parameter(
+              invalid(
+                p!(AKHQQvY5aR),
+                db7_err::ErrorCode::NoValidTransactionCursorInDatabaseMetadata,
+                "no valid transaction cursor in database metadata",
+              ),
+              db7_err::ErrorParameter::Path {
+                name: "path",
+                value: cursor_path.clone(),
+              },
+            ));
+          }
         };
         meta.epoch = cursor.epoch;
         meta.last = TransactionShortId::new(cursor.last);
@@ -263,15 +348,26 @@ impl TransactionStore {
     if let Some(parent) = parent {
       self.check_issued(parent)?;
     }
-    let next: u32 = self
-      .meta
-      .last
-      .map_or(0, TransactionShortId::get)
-      .checked_add(1)
-      .ok_or_else(|| io::Error::other("transaction ID epoch exhausted"))?;
+    let next: u32 = self.meta.last.map_or(0, TransactionShortId::get).checked_add(1).ok_or_else(|| {
+      self.with_store_context(db7_err::other(
+        p!(g2OYmLiPIF),
+        db7_err::ErrorCode::TransactionIdEpochExhausted,
+        "transaction ID epoch exhausted",
+      ))
+    })?;
     let short_id: TransactionShortId = TransactionShortId::new(next).expect("next transaction ID starts at 1");
     if self.overlapping && !short_id.is_low() {
-      return Err(input("previous epoch must be retired before issuing middle-zone IDs"));
+      return Err(self.with_store_context(db7_err::with_parameter(
+        input(
+          p!(nBzkuGL10g),
+          db7_err::ErrorCode::PreviousEpochMustBeRetiredBeforeIssuingMiddleZoneIds,
+          "previous epoch must be retired before issuing middle-zone IDs",
+        ),
+        db7_err::ErrorParameter::Unsigned {
+          name: "transaction_id",
+          value: short_id.get().into(),
+        },
+      )));
     }
     let parent_value: u32 = parent.map_or(0, |parent: TransactionFullId| parent.short_id.get());
     let (parent_key, parent_offset): (SegmentKey, usize) = self.address("parent", u64::from(next) * 4)?;
@@ -299,6 +395,7 @@ impl TransactionStore {
     blocking::unblock(move || {
       let _lease: Arc<dyn StorageFile> = lease;
       fs.sync_directory(&root)
+        .map_err(|error: io::Error| db7_err::with_path(p!(dzaYy3OTfq), error, &root))
     })
     .await?;
     self.publish(self.meta.epoch, Some(short_id)).await?;
@@ -335,7 +432,25 @@ impl TransactionStore {
     }
     let parent: Option<TransactionShortId> = TransactionShortId::new(value)
       .filter(|&parent: &TransactionShortId| parent.compare(id.short_id, self.overlapping).is_ok_and(std::cmp::Ordering::is_lt));
-    parent.map(Some).ok_or_else(|| invalid("invalid parent transaction ID"))
+    parent.map(Some).ok_or_else(|| {
+      db7_err::with_parameters(
+        invalid(
+          p!(wu5j4UgF8s),
+          db7_err::ErrorCode::InvalidParentTransactionId,
+          "invalid parent transaction ID",
+        ),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "parent_id",
+            value: value.into(),
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "transaction_id",
+            value: id.short_id.get().into(),
+          },
+        ],
+      )
+    })
   }
 
   /// Синхронно подтверждает новое состояние на диске, сохраняя остальные состояния в байте.
@@ -355,7 +470,31 @@ impl TransactionStore {
       TransactionState::Committed | TransactionState::Aborted => false,
     };
     if !allowed {
-      return Err(input("invalid transaction state transition"));
+      return Err(self.with_store_context(db7_err::with_parameters(
+        input(
+          p!(I95Cf8AGIq),
+          db7_err::ErrorCode::InvalidTransactionStateTransition,
+          "invalid transaction state transition",
+        ),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "transaction_id",
+            value: id.short_id.get().into(),
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "transaction_epoch",
+            value: id.epoch.into(),
+          },
+          db7_err::ErrorParameter::Text {
+            name: "current_state",
+            value: format!("{current:?}"),
+          },
+          db7_err::ErrorParameter::Text {
+            name: "target_state",
+            value: format!("{target:?}"),
+          },
+        ],
+      )));
     }
     let (key, offset): (SegmentKey, usize) = self.address("state", u64::from(id.short_id.get()) / 4)?;
     self.interrupted = true;
@@ -370,15 +509,31 @@ impl TransactionStore {
   pub async fn advance_epoch(&mut self, confirm_reuse: impl FnOnce(u32) -> io::Result<bool>) -> io::Result<u32> {
     self.ensure_ready()?;
     if self.overlapping || self.meta.last.map(TransactionShortId::get) != Some(u32::MAX) {
-      return Err(input("current transaction epoch is not exhausted"));
+      return Err(self.with_store_context(input(
+        p!(mc8g6jSx71),
+        db7_err::ErrorCode::CurrentTransactionEpochIsNotExhausted,
+        "current transaction epoch is not exhausted",
+      )));
     }
-    let epoch: u32 = self
-      .meta
-      .epoch
-      .checked_add(1)
-      .ok_or_else(|| io::Error::other("transaction epoch exhausted"))?;
-    if !confirm_reuse(self.meta.epoch)? {
-      return Err(io::Error::other("previous transaction IDs are still in use"));
+    let epoch: u32 = self.meta.epoch.checked_add(1).ok_or_else(|| {
+      self.with_store_context(db7_err::other(
+        p!(n8lTXK7ILC),
+        db7_err::ErrorCode::TransactionEpochExhausted,
+        "transaction epoch exhausted",
+      ))
+    })?;
+    if !confirm_reuse(self.meta.epoch).map_err(|error: io::Error| {
+      self.with_store_context(db7_err::with_operation(
+        p!(X5up9WemR4),
+        error,
+        "проверка возможности повторного использования идентификаторов",
+      ))
+    })? {
+      return Err(self.with_store_context(db7_err::other(
+        p!(rfMC764A77),
+        db7_err::ErrorCode::PreviousTransactionIdsAreStillInUse,
+        "previous transaction IDs are still in use",
+      )));
     }
     self.interrupted = true;
     self.publish(epoch, None).await?;
@@ -390,13 +545,25 @@ impl TransactionStore {
   pub async fn begin_overlap(&mut self, confirmed: bool) -> io::Result<()> {
     self.ensure_ready()?;
     if !confirmed || self.overlapping || self.next_short_id().is_some() {
-      return Err(input("transaction rollover is blocked"));
+      return Err(self.with_store_context(db7_err::with_parameter(
+        input(
+          p!(s40alNzbk4),
+          db7_err::ErrorCode::TransactionRolloverIsBlocked,
+          "transaction rollover is blocked",
+        ),
+        db7_err::ErrorParameter::Boolean {
+          name: "confirmed",
+          value: confirmed,
+        },
+      )));
     }
-    let epoch: u32 = self
-      .meta
-      .epoch
-      .checked_add(1)
-      .ok_or_else(|| io::Error::other("transaction epoch exhausted"))?;
+    let epoch: u32 = self.meta.epoch.checked_add(1).ok_or_else(|| {
+      self.with_store_context(db7_err::other(
+        p!(I4Ml7LUuL4),
+        db7_err::ErrorCode::TransactionEpochExhausted,
+        "transaction epoch exhausted",
+      ))
+    })?;
     self.interrupted = true;
     self.publish_cursor(epoch, None, true).await?;
     self.interrupted = false;
@@ -407,7 +574,17 @@ impl TransactionStore {
   pub async fn end_overlap(&mut self, confirmed: bool) -> io::Result<()> {
     self.ensure_ready()?;
     if !confirmed || !self.overlapping {
-      return Err(input("previous epoch is still in use"));
+      return Err(self.with_store_context(db7_err::with_parameter(
+        input(
+          p!(tqnIYwSZs6),
+          db7_err::ErrorCode::PreviousEpochIsStillInUse,
+          "previous epoch is still in use",
+        ),
+        db7_err::ErrorParameter::Boolean {
+          name: "confirmed",
+          value: confirmed,
+        },
+      )));
     }
     self.interrupted = true;
     self.publish_cursor(self.meta.epoch, self.meta.last, false).await?;
@@ -417,9 +594,41 @@ impl TransactionStore {
 
   fn ensure_ready(&self) -> io::Result<()> {
     if self.interrupted {
-      return Err(io::Error::other("transaction store must be reopened after an interrupted update"));
+      return Err(self.with_store_context(db7_err::other(
+        p!(EIA1tRJNFQ),
+        db7_err::ErrorCode::TransactionStoreMustBeReopenedAfterAnInterruptedUpdate,
+        "transaction store must be reopened after an interrupted update",
+      )));
     }
     Ok(())
+  }
+
+  fn with_store_context(&self, error: io::Error) -> io::Error {
+    let mut parameters: Vec<db7_err::ErrorParameter> = vec![
+      db7_err::ErrorParameter::Path {
+        name: "database_root",
+        value: self.cache.database_root().to_path_buf(),
+      },
+      db7_err::ErrorParameter::Text {
+        name: "transaction_prefix",
+        value: self.cache.database().file_prefixes().transaction_prefix.clone(),
+      },
+      db7_err::ErrorParameter::Unsigned {
+        name: "current_epoch",
+        value: self.meta.epoch.into(),
+      },
+      db7_err::ErrorParameter::Boolean {
+        name: "overlapping",
+        value: self.overlapping,
+      },
+    ];
+    if let Some(last) = self.meta.last {
+      parameters.push(db7_err::ErrorParameter::Unsigned {
+        name: "last_transaction_id",
+        value: last.get().into(),
+      });
+    }
+    db7_err::with_parameters(error, parameters)
   }
 
   fn check_issued(&self, id: TransactionFullId) -> io::Result<()> {
@@ -429,7 +638,27 @@ impl TransactionStore {
       && (!self.overlapping || id.short_id.is_low())
       && self.meta.last.is_some_and(|last: TransactionShortId| id.short_id <= last);
     if !(previous || current) {
-      return Err(input("transaction ID is not issued in the current epoch"));
+      return Err(self.with_store_context(db7_err::with_parameters(
+        input(
+          p!(sL5bIGhyQB),
+          db7_err::ErrorCode::TransactionIdIsNotIssuedInTheCurrentEpoch,
+          "transaction ID is not issued in the current epoch",
+        ),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "transaction_id",
+            value: id.short_id.get().into(),
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "epoch",
+            value: id.epoch.into(),
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "current_epoch",
+            value: self.meta.epoch.into(),
+          },
+        ],
+      )));
     }
     Ok(())
   }
@@ -440,9 +669,41 @@ impl TransactionStore {
     let segment: u64 = byte_index / size;
     let file: u64 = segment / count;
     let offset: u64 = (segment % count) * size;
-    offset
-      .checked_add(size)
-      .ok_or_else(|| invalid("transaction segment offset overflow"))?;
+    offset.checked_add(size).ok_or_else(|| {
+      self.with_store_context(db7_err::with_parameters(
+        invalid(
+          p!(zEhvNiwM5o),
+          db7_err::ErrorCode::TransactionSegmentOffsetOverflow,
+          "transaction segment offset overflow",
+        ),
+        [
+          db7_err::ErrorParameter::Text {
+            name: "segment_set",
+            value: set.to_owned(),
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "byte_index",
+            value: byte_index,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "segment_index",
+            value: segment,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "file_index",
+            value: file,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "offset",
+            value: offset,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "segment_size",
+            value: size,
+          },
+        ],
+      ))
+    })?;
     let prefix: &str = &self.cache.database().file_prefixes().transaction_prefix;
     Ok((
       SegmentKey {
@@ -484,14 +745,48 @@ impl TransactionStore {
       } else {
         FileMode::Write
       };
-      let file: Box<dyn StorageFile> = fs.open(&path, mode)?;
-      let length: u64 = file.size_bytes()?;
+      let file: Box<dyn StorageFile> = fs
+        .open(&path, mode)
+        .map_err(|error: io::Error| db7_err::with_path(p!(Msj5zN0W5m), error, &path))?;
+      let length: u64 = file
+        .size_bytes()
+        .map_err(|error: io::Error| db7_err::with_path(p!(gM1JzLUrcH), error, &path))?;
       if length < required_length {
-        return Err(invalid("missing earlier transaction segments in file"));
+        return Err(db7_err::with_parameters(
+          invalid(
+            p!(cyGu4CqDQg),
+            db7_err::ErrorCode::MissingEarlierTransactionSegmentsInFile,
+            "missing earlier transaction segments in file",
+          ),
+          [
+            db7_err::ErrorParameter::Path {
+              name: "path",
+              value: path.clone(),
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "actual_size",
+              value: length,
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "required_size",
+              value: required_length,
+            },
+          ],
+        ));
       }
       if length < end {
-        file.set_len(end)?;
-        file.sync_all()?;
+        file.set_len(end).map_err(|error: io::Error| {
+          db7_err::with_parameter(
+            db7_err::with_path(p!(zcmv1wjw5f), error, &path),
+            db7_err::ErrorParameter::Unsigned {
+              name: "length",
+              value: end,
+            },
+          )
+        })?;
+        file
+          .sync_all()
+          .map_err(|error: io::Error| db7_err::with_path(p!(NMENglnp9a), error, &path))?;
       }
       Ok(())
     })
@@ -514,11 +809,19 @@ impl TransactionStore {
   }
 
   async fn publish_cursor(&mut self, epoch: u32, last: Option<TransactionShortId>, overlapping: bool) -> io::Result<()> {
-    let generation: u64 = self
-      .meta
-      .generation
-      .checked_add(1)
-      .ok_or_else(|| io::Error::other("transaction metadata generation exhausted"))?;
+    let generation: u64 = self.meta.generation.checked_add(1).ok_or_else(|| {
+      db7_err::with_parameter(
+        db7_err::other(
+          p!(R69nkkGhoL),
+          db7_err::ErrorCode::TransactionMetadataGenerationExhausted,
+          "transaction metadata generation exhausted",
+        ),
+        db7_err::ErrorParameter::Unsigned {
+          name: "generation",
+          value: self.meta.generation,
+        },
+      )
+    })?;
     let cursor: TransactionCursor = TransactionCursor {
       epoch,
       last: last.map_or(0, TransactionShortId::get),
@@ -527,9 +830,18 @@ impl TransactionStore {
     };
     let file: Arc<dyn StorageFile> = self.cursor_file.clone();
     let lease: Arc<dyn StorageFile> = self.lease.clone();
+    let cursor_path: PathBuf = self.cache.database_root().join("db.meta");
     blocking::unblock(move || {
       let _lease: Arc<dyn StorageFile> = lease;
-      cursor.store(file.as_ref())
+      cursor.store(file.as_ref()).map_err(|error: io::Error| {
+        db7_err::with_parameter(
+          error,
+          db7_err::ErrorParameter::Path {
+            name: "path",
+            value: cursor_path,
+          },
+        )
+      })
     })
     .await?;
     self.meta.epoch = epoch;
@@ -546,12 +858,12 @@ impl Drop for TransactionStore {
   }
 }
 
-fn input(message: &'static str) -> io::Error {
-  io::Error::new(io::ErrorKind::InvalidInput, message)
+fn input(place_id: db7_err::PlaceId, code: db7_err::ErrorCode, message: &'static str) -> io::Error {
+  db7_err::new(place_id, code, io::ErrorKind::InvalidInput, message)
 }
 
-fn invalid(message: &'static str) -> io::Error {
-  io::Error::new(io::ErrorKind::InvalidData, message)
+fn invalid(place_id: db7_err::PlaceId, code: db7_err::ErrorCode, message: &'static str) -> io::Error {
+  db7_err::new(place_id, code, io::ErrorKind::InvalidData, message)
 }
 
 #[cfg(test)]

@@ -2,6 +2,8 @@
 //!
 //! Проверяет нумерацию и размеры файлов, читает заголовки сегментов и при необходимости перестраивает цепочку свободных сегментов.
 
+use db7_err::p;
+
 use std::{
   collections::{BTreeMap, HashSet},
   io,
@@ -33,24 +35,78 @@ pub(crate) struct SetState {
 pub(crate) fn file_indices(file_system: &dyn FileSystem, directory: &Path, prefix: &str) -> io::Result<Vec<u64>> {
   let mut files: Vec<u64> = Vec::new();
 
-  for name in file_system.read_dir_names(directory)? {
+  for name in file_system
+    .read_dir_names(directory)
+    .map_err(|error: io::Error| db7_err::with_path(p!(xsnUX5tAQf), error, directory))?
+  {
     let Some(suffix): Option<&str> = name.to_str().and_then(|name: &str| name.strip_prefix(prefix)) else {
       continue;
     };
     if suffix.is_empty() || !suffix.bytes().all(|byte: u8| byte.is_ascii_digit()) {
       continue;
     }
-    let index: u64 = suffix
-      .parse::<u64>()
-      .map_err(|_: std::num::ParseIntError| invalid("invalid segment file index"))?;
+    let index: u64 = suffix.parse::<u64>().map_err(|error: std::num::ParseIntError| {
+      db7_err::with_parameter(
+        db7_err::reclassify(
+          p!(F84nAB6vTx),
+          db7_err::ErrorCode::InvalidSegmentFileIndex,
+          io::ErrorKind::InvalidData,
+          "invalid segment file index",
+          io::Error::new(io::ErrorKind::InvalidData, error),
+        ),
+        db7_err::ErrorParameter::Path {
+          name: "path",
+          value: directory.join(&name),
+        },
+      )
+    })?;
     if suffix != index.to_string() {
-      return Err(invalid("segment file index is not canonical"));
+      return Err(db7_err::with_parameter(
+        invalid(
+          p!(moX1tvUqDo),
+          db7_err::ErrorCode::SegmentFileIndexIsNotCanonical,
+          "segment file index is not canonical",
+        ),
+        db7_err::ErrorParameter::Path {
+          name: "path",
+          value: directory.join(&name),
+        },
+      ));
     }
     files.push(index);
   }
   files.sort_unstable();
-  if files.iter().enumerate().any(|(i, &file): (usize, &u64)| file != i as u64) {
-    return Err(invalid("gap in segment file numbering"));
+  if let Some((expected, actual)) = files
+    .iter()
+    .copied()
+    .enumerate()
+    .find(|(index, file): &(usize, u64)| *file != *index as u64)
+  {
+    return Err(db7_err::with_parameters(
+      invalid(
+        p!(lPRRA2ajI8),
+        db7_err::ErrorCode::GapInSegmentFileNumbering,
+        "gap in segment file numbering",
+      ),
+      [
+        db7_err::ErrorParameter::Path {
+          name: "directory",
+          value: directory.to_path_buf(),
+        },
+        db7_err::ErrorParameter::Text {
+          name: "prefix",
+          value: prefix.to_owned(),
+        },
+        db7_err::ErrorParameter::Unsigned {
+          name: "expected_index",
+          value: expected as u64,
+        },
+        db7_err::ErrorParameter::Unsigned {
+          name: "actual_index",
+          value: actual,
+        },
+      ],
+    ));
   }
   Ok(files)
 }
@@ -75,18 +131,75 @@ pub(crate) fn scan(
   let mut count: u64 = 0u64;
 
   for file_index in &files {
-    let file: Box<dyn StorageFile> = file_system.open(&directory.join(format!("{prefix}{file_index}")), FileMode::Read)?;
-    let file_size: u64 = file.size_bytes()?;
+    let path: std::path::PathBuf = directory.join(format!("{prefix}{file_index}"));
+    let file: Box<dyn StorageFile> = file_system
+      .open(&path, FileMode::Read)
+      .map_err(|error: io::Error| db7_err::with_path(p!(BmFxR1qfx7), error, &path))?;
+    let file_size: u64 = file
+      .size_bytes()
+      .map_err(|error: io::Error| db7_err::with_path(p!(cTko5aaDM0), error, &path))?;
     let segments: u64 = file_size / size;
     if !file_size.is_multiple_of(size) || segments > per_file || (Some(file_index) != files.last() && segments != per_file) {
-      return Err(invalid("invalid segment file length"));
+      return Err(db7_err::with_parameters(
+        invalid(
+          p!(Qug9S4lfTJ),
+          db7_err::ErrorCode::InvalidSegmentFileLength,
+          "invalid segment file length",
+        ),
+        [
+          db7_err::ErrorParameter::Path { name: "path", value: path },
+          db7_err::ErrorParameter::Unsigned {
+            name: "file_size",
+            value: file_size,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "segment_size",
+            value: size,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "segments_per_file",
+            value: per_file,
+          },
+        ],
+      ));
     }
     for slot in 0..segments {
-      file.read_exact_at(slot * size, &mut header_bytes)?;
-      if let SegmentState::Free { next_free_segment } = SegmentHeader_DATA::decode(&header_bytes, width)?.state {
+      file.read_exact_at(slot * size, &mut header_bytes).map_err(|error: io::Error| {
+        db7_err::with_parameters(
+          db7_err::with_path(p!(x0OebKtXjb), error, &path),
+          [db7_err::ErrorParameter::Unsigned {
+            name: "offset",
+            value: slot * size,
+          }],
+        )
+      })?;
+      let header: SegmentHeader_DATA = SegmentHeader_DATA::decode(&header_bytes, width).map_err(|error: io::Error| {
+        db7_err::with_parameters(
+          error,
+          [
+            db7_err::ErrorParameter::Path {
+              name: "path",
+              value: path.clone(),
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "offset",
+              value: slot * size,
+            },
+          ],
+        )
+      })?;
+      if let SegmentState::Free { next_free_segment } = header.state {
         free.insert(count, next_free_segment);
       }
-      count = count.checked_add(1).ok_or_else(|| invalid("segment count overflow"))?;
+      count = count.checked_add(1).ok_or_else(|| {
+        db7_err::with_parameter(
+          invalid(p!(iPv7lPV5yX), db7_err::ErrorCode::SegmentCountOverflow, "segment count overflow"),
+          db7_err::ErrorParameter::Unsigned {
+            name: "segment_count",
+            value: count,
+          },
+        )
+      })?;
     }
   }
 
@@ -95,7 +208,10 @@ pub(crate) fn scan(
   } else {
     let mut rebuilt_head: Option<SegmentIndex> = None;
     for index in free.keys().copied() {
-      let file: Box<dyn StorageFile> = file_system.open(&directory.join(format!("{prefix}{}", index / per_file)), FileMode::Write)?;
+      let path: std::path::PathBuf = directory.join(format!("{prefix}{}", index / per_file));
+      let file: Box<dyn StorageFile> = file_system
+        .open(&path, FileMode::Write)
+        .map_err(|error: io::Error| db7_err::with_path(p!(JCzL2BQy2L), error, &path))?;
       SegmentHeader_DATA {
         state: SegmentState::Free {
           next_free_segment: rebuilt_head,
@@ -103,8 +219,20 @@ pub(crate) fn scan(
         tuple_count: 0,
       }
       .write(&mut header_bytes, width);
-      file.write_all_at((index % per_file) * size, &header_bytes)?;
-      file.sync_data()?;
+      file
+        .write_all_at((index % per_file) * size, &header_bytes)
+        .map_err(|error: io::Error| {
+          db7_err::with_parameters(
+            db7_err::with_path(p!(TLVhuLCE4A), error, &path),
+            [db7_err::ErrorParameter::Unsigned {
+              name: "offset",
+              value: (index % per_file) * size,
+            }],
+          )
+        })?;
+      file
+        .sync_data()
+        .map_err(|error: io::Error| db7_err::with_path(p!(keJhktcchO), error, &path))?;
       rebuilt_head = Some(SegmentIndex(index));
     }
     rebuilt_head

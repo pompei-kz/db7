@@ -2,6 +2,8 @@
 //!
 //! Читает и записывает заголовки и использует компактные ссылки на кортежи, ширина которых зависит от размера сегмента.
 
+use db7_err::p;
+
 use std::{io, ops::Range};
 
 /// Суммарная ширина полей состояния и ссылки в начале заголовка, в байтах.
@@ -48,13 +50,13 @@ pub struct SegmentHeader_DATA {
 }
 
 /// Создаёт ошибку формата данных с сообщением `message`.
-pub(crate) fn invalid(message: &'static str) -> io::Error {
-  io::Error::new(io::ErrorKind::InvalidData, message)
+pub(crate) fn invalid(place_id: db7_err::PlaceId, code: db7_err::ErrorCode, message: &'static str) -> io::Error {
+  db7_err::new(place_id, code, io::ErrorKind::InvalidData, message)
 }
 
 /// Создаёт ошибку недопустимого аргумента с сообщением `message`.
-pub(crate) fn bad_input(message: &'static str) -> io::Error {
-  io::Error::new(io::ErrorKind::InvalidInput, message)
+pub(crate) fn bad_input(place_id: db7_err::PlaceId, code: db7_err::ErrorCode, message: &'static str) -> io::Error {
+  db7_err::new(place_id, code, io::ErrorKind::InvalidInput, message)
 }
 
 /// Декодирует дисковую ссылку `value`. Признак отсутствия ссылки преобразуется в `None`.
@@ -137,7 +139,19 @@ impl SegmentHeader_DATA {
   /// Возвращает ошибку при усечённом заголовке или недопустимом сочетании его полей.
   pub(crate) fn decode(bytes: &[u8], width: usize) -> io::Result<Self> {
     if bytes.len() < HEADER_FIELDS + width {
-      return Err(invalid("short segment header"));
+      return Err(db7_err::with_parameters(
+        invalid(p!(k4LeNO1w4s), db7_err::ErrorCode::ShortSegmentHeader, "short segment header"),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "actual_size",
+            value: bytes.len() as u64,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "minimum_size",
+            value: (HEADER_FIELDS + width) as u64,
+          },
+        ],
+      ));
     }
     let prefix: SegmentHeaderPrefix_DATA = bytemuck::pod_read_unaligned(&bytes[..HEADER_FIELDS]);
     let next: Option<SegmentIndex> = decode_index(u64::from_le(prefix.next));
@@ -145,10 +159,49 @@ impl SegmentHeader_DATA {
     let state: SegmentState = match (prefix.state, next, tuple_count) {
       (0, None, _) => SegmentState::Allocated,
       (1, next, 0) => SegmentState::Free { next_free_segment: next },
-      _ => return Err(invalid("invalid segment state")),
+      _ => {
+        return Err(db7_err::with_parameters(
+          invalid(p!(zTPdFJzHqx), db7_err::ErrorCode::InvalidSegmentState, "invalid segment state"),
+          [
+            db7_err::ErrorParameter::Unsigned {
+              name: "state",
+              value: prefix.state.into(),
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "tuple_count",
+              value: tuple_count.into(),
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "next_segment",
+              value: u64::from_le(prefix.next),
+            },
+          ],
+        ));
+      }
     };
-    if bytes[HEADER_FIELDS..bytes.len() - width].iter().any(|&byte: &u8| byte != 0) {
-      return Err(invalid("invalid segment header reserve"));
+    if let Some((offset, value)) = bytes[HEADER_FIELDS..bytes.len() - width]
+      .iter()
+      .copied()
+      .enumerate()
+      .find(|(_, byte): &(usize, u8)| *byte != 0)
+    {
+      return Err(db7_err::with_parameters(
+        invalid(
+          p!(KECK1tivKg),
+          db7_err::ErrorCode::InvalidSegmentHeaderReserve,
+          "invalid segment header reserve",
+        ),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "offset",
+            value: (HEADER_FIELDS + offset) as u64,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "value",
+            value: value.into(),
+          },
+        ],
+      ));
     }
     Ok(Self { state, tuple_count })
   }
@@ -193,14 +246,57 @@ impl<'a> Segment<'a> {
   /// `header_size` задаёт размер заголовка в байтах. Свободный сегмент или повреждённая раскладка дают ошибку.
   pub(crate) fn decode(bytes: &'a [u8], header_size: usize, allow_empty: bool) -> io::Result<Self> {
     let width: usize = index_width(bytes.len());
-    let header: SegmentHeader_DATA = SegmentHeader_DATA::decode(bytes.get(..header_size).ok_or_else(|| invalid("short segment"))?, width)?;
-    if header.state != SegmentState::Allocated {
-      return Err(bad_input("segment is free"));
+    let header: SegmentHeader_DATA = SegmentHeader_DATA::decode(
+      bytes.get(..header_size).ok_or_else(|| {
+        db7_err::with_parameters(
+          invalid(p!(Ft1ishGLn5), db7_err::ErrorCode::ShortSegment, "short segment"),
+          [
+            db7_err::ErrorParameter::Unsigned {
+              name: "actual_size",
+              value: bytes.len() as u64,
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "required_size",
+              value: header_size as u64,
+            },
+          ],
+        )
+      })?,
+      width,
+    )?;
+    if let SegmentState::Free { next_free_segment } = header.state {
+      return Err(db7_err::with_parameter(
+        bad_input(p!(BE4NE0gmZ9), db7_err::ErrorCode::SegmentIsFree, "segment is free"),
+        db7_err::ErrorParameter::Unsigned {
+          name: "next_free_segment",
+          value: encode_index(next_free_segment),
+        },
+      ));
     }
     let count: usize = header.tuple_count as usize;
     let first_data: usize = header_size + count * width;
     if first_data > bytes.len() {
-      return Err(invalid("tuple references exceed segment"));
+      return Err(db7_err::with_parameters(
+        invalid(
+          p!(asWLuKuidl),
+          db7_err::ErrorCode::TupleReferencesExceedSegment,
+          "tuple references exceed segment",
+        ),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "segment_size",
+            value: bytes.len() as u64,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "header_size",
+            value: header_size as u64,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "tuple_count",
+            value: count as u64,
+          },
+        ],
+      ));
     }
     let segment: Self = Self {
       bytes,
@@ -212,7 +308,27 @@ impl<'a> Segment<'a> {
     for i in 0..count {
       let offset: usize = segment.offset(i);
       if offset < previous || (!allow_empty && offset == previous) || offset > bytes.len() - first_data {
-        return Err(invalid("invalid tuple offset"));
+        return Err(db7_err::with_parameters(
+          invalid(p!(ILmEbR3f1n), db7_err::ErrorCode::InvalidTupleOffset, "invalid tuple offset"),
+          [
+            db7_err::ErrorParameter::Unsigned {
+              name: "tuple_index",
+              value: i as u64,
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "offset",
+              value: offset as u64,
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "previous_offset",
+              value: previous as u64,
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "data_capacity",
+              value: (bytes.len() - first_data) as u64,
+            },
+          ],
+        ));
       }
       previous = offset;
     }
@@ -258,16 +374,74 @@ impl<'a> Segment<'a> {
 pub(crate) fn check_tuples(size: usize, header_size: usize, tuples: &[&[u8]], allow_empty: bool) -> io::Result<()> {
   let width: usize = index_width(size);
   let available: usize = size - header_size;
-  let overhead: usize = tuples.len().checked_mul(width).ok_or_else(|| bad_input("too many tuples"))?;
+  let overhead: usize = tuples.len().checked_mul(width).ok_or_else(|| {
+    db7_err::with_parameters(
+      bad_input(p!(vzcSiYZ6GM), db7_err::ErrorCode::TooManyTuples, "too many tuples"),
+      [
+        db7_err::ErrorParameter::Unsigned {
+          name: "tuple_count",
+          value: tuples.len() as u64,
+        },
+        db7_err::ErrorParameter::Unsigned {
+          name: "reference_width",
+          value: width as u64,
+        },
+      ],
+    )
+  })?;
   let mut used: usize = overhead;
-  for tuple in tuples {
+  for (index, tuple) in tuples.iter().enumerate() {
     if !allow_empty && tuple.is_empty() {
-      return Err(bad_input("a tuple must contain at least one byte"));
+      return Err(db7_err::with_parameter(
+        bad_input(
+          p!(y9Gf8nCfNI),
+          db7_err::ErrorCode::ATupleMustContainAtLeastOneByte,
+          "a tuple must contain at least one byte",
+        ),
+        db7_err::ErrorParameter::Unsigned {
+          name: "tuple_index",
+          value: index as u64,
+        },
+      ));
     }
-    used = used.checked_add(tuple.len()).ok_or_else(|| bad_input("tuples exceed segment"))?;
+    used = used.checked_add(tuple.len()).ok_or_else(|| {
+      db7_err::with_parameters(
+        bad_input(p!(wMV576NLpr), db7_err::ErrorCode::TuplesExceedSegment, "tuples exceed segment"),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "used_size",
+            value: used as u64,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "tuple_index",
+            value: index as u64,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "tuple_size",
+            value: tuple.len() as u64,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "available_size",
+            value: available as u64,
+          },
+        ],
+      )
+    })?;
   }
   if used > available {
-    return Err(bad_input("tuples exceed segment"));
+    return Err(db7_err::with_parameters(
+      bad_input(p!(cAPAvYAc7W), db7_err::ErrorCode::TuplesExceedSegment, "tuples exceed segment"),
+      [
+        db7_err::ErrorParameter::Unsigned {
+          name: "required_size",
+          value: used as u64,
+        },
+        db7_err::ErrorParameter::Unsigned {
+          name: "available_size",
+          value: available as u64,
+        },
+      ],
+    ));
   }
   Ok(())
 }
@@ -292,3 +466,7 @@ pub(crate) fn write_tuples(bytes: &mut [u8], header_size: usize, tuples: &[&[u8]
     write_small(&mut bytes[slot..slot + width], offset);
   }
 }
+
+#[cfg(test)]
+#[path = "segment_aatst.rs"]
+mod tests;

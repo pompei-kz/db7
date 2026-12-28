@@ -2,6 +2,8 @@
 //!
 //! Хранит два поколения в раздельных областях файла и выбирает последнюю копию с корректной контрольной суммой.
 
+use db7_err::p;
+
 use std::io;
 
 use db7_common::{ByteOrder, crc32};
@@ -97,8 +99,32 @@ pub(crate) fn store(file: &dyn StorageFile, meta: WalMeta) -> io::Result<()> {
     payload,
     checksum: order.convert_u32(crc32(bytemuck::bytes_of(&payload))),
   };
-  file.write_all_at(meta.generation % 2 * SLOT_STRIDE, bytemuck::bytes_of(&record))?;
-  file.sync_all()
+  file
+    .write_all_at(meta.generation % 2 * SLOT_STRIDE, bytemuck::bytes_of(&record))
+    .map_err(|error: io::Error| {
+      db7_err::with_parameters(
+        db7_err::with_place(p!(ponF2pCnUn), error),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "generation",
+            value: meta.generation,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "offset",
+            value: meta.generation % 2 * SLOT_STRIDE,
+          },
+        ],
+      )
+    })?;
+  file.sync_all().map_err(|error: io::Error| {
+    db7_err::with_parameter(
+      db7_err::with_place(p!(SvO29u4y41), error),
+      db7_err::ErrorParameter::Unsigned {
+        name: "generation",
+        value: meta.generation,
+      },
+    )
+  })
 }
 
 pub(crate) fn load(file: &dyn StorageFile) -> io::Result<WalMeta> {
@@ -108,12 +134,35 @@ pub(crate) fn load(file: &dyn StorageFile) -> io::Result<WalMeta> {
     .into_iter()
     .flatten()
     .max_by_key(|meta: &WalMeta| meta.generation)
-    .ok_or_else(|| invalid("no valid WAL metadata copy"))
+    .ok_or_else(|| {
+      db7_err::with_parameter(
+        invalid(
+          p!(CuIZVYr6ET),
+          db7_err::ErrorCode::NoValidWalMetadataCopy,
+          "no valid WAL metadata copy",
+        ),
+        db7_err::ErrorParameter::Unsigned {
+          name: "copies_checked",
+          value: 2,
+        },
+      )
+    })
 }
 
 fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<WalMeta>> {
   let mut bytes: [u8; SLOT_BYTES] = [0; SLOT_BYTES];
-  match file.read_exact_at(slot * SLOT_STRIDE, &mut bytes) {
+  match file.read_exact_at(slot * SLOT_STRIDE, &mut bytes).map_err(|error: io::Error| {
+    db7_err::with_parameters(
+      db7_err::with_place(p!(angfRbxxtH), error),
+      [
+        db7_err::ErrorParameter::Unsigned { name: "slot", value: slot },
+        db7_err::ErrorParameter::Unsigned {
+          name: "offset",
+          value: slot * SLOT_STRIDE,
+        },
+      ],
+    )
+  }) {
     Ok(()) => (),
     Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
     Err(error) => return Err(error),

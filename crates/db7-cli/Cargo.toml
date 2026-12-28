@@ -2,3 +2,6 @@
 name = "db7-cli"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+db7-err = { path = "../db7-err" }

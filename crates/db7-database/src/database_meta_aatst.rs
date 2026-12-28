@@ -64,9 +64,20 @@ fn rejects_oversize_and_colliding_prefixes() {
   //
 
   assert!(max.is_ok());
-  assert!(too_long.is_err());
-  assert!(separator.is_err());
-  assert!(conflicting.is_err());
+  let too_long: io::Error = too_long.unwrap_err();
+  let detail: &db7_err::DbError = db7_err::find_db_error(&too_long).unwrap();
+  assert_eq!(detail.code(), db7_err::ErrorCode::MetadataPrefixExceeds15Utf8Bytes);
+  assert!(matches!(&detail.parameters()[0], db7_err::ErrorParameter::Text { name: "prefix", value } if value == "аааааааа"));
+  let separator: io::Error = separator.unwrap_err();
+  assert_eq!(
+    db7_err::find_db_error(&separator).unwrap().code(),
+    db7_err::ErrorCode::InvalidDatabaseFilePrefix
+  );
+  let conflicting: io::Error = conflicting.err().unwrap();
+  assert_eq!(
+    db7_err::find_db_error(&conflicting).unwrap().code(),
+    db7_err::ErrorCode::DatabaseFilePrefixesCollide
+  );
 }
 
 /// Проверяет, что поле без завершающего нуля считается повреждённым.
@@ -85,6 +96,45 @@ fn open__rejects_prefix_without_terminator() -> io::Result<()> {
   //
   //
 
-  assert_eq!(error.map(|error: io::Error| error.kind()), Some(io::ErrorKind::InvalidData));
+  let error: io::Error = error.unwrap();
+  assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+  let detail: &db7_err::DbError = db7_err::find_db_error(&error).unwrap();
+  assert_eq!(detail.code(), db7_err::ErrorCode::InvalidDatabaseMetadata);
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Path { name: "path", value: path })
+  );
+  Ok(())
+}
+
+/// Проверяет сохранение неверного префикса, пути и причины при чтении повреждённых метаданных.
+#[test]
+#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+fn open__reports_invalid_stored_prefix_and_path() -> io::Result<()> {
+  let fs: MemoryFileSystem = MemoryFileSystem::default();
+  Database::create(fs.directory(), DatabaseFilePrefixes::default(), &fs)?;
+  let path: std::path::PathBuf = fs.directory().join("db.meta");
+  let file: Box<dyn StorageFile> = fs.open(&path, FileMode::Write)?;
+  file.write_all_at(5, b"bad/name")?;
+
+  //
+  //
+  let error: crate::DatabaseOpenError = Database::open(fs.directory(), &fs).err().unwrap();
+  //
+  //
+
+  let detail: &db7_err::DbError = db7_err::find_db_error(&error).unwrap();
+  assert_eq!(detail.code(), db7_err::ErrorCode::InvalidDatabaseMetadata);
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Path { name: "path", value: path })
+  );
+  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Text {
+    name: "prefix",
+    value: "bad/name".into()
+  }));
+  assert!(std::error::Error::source(detail).is_some());
   Ok(())
 }

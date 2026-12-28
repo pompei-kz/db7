@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+db7-err = { path = "../db7-err" }
 bytemuck.workspace = true
 bitfield-struct.workspace = true
 db7-database = { path = "../db7-database" }

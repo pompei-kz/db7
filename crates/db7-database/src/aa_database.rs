@@ -68,11 +68,30 @@ impl Database {
   }
 
   fn absolute_root(root: &Path, file_system: &dyn FileSystem) -> io::Result<PathBuf> {
-    let root: PathBuf = file_system.canonicalize_directory(root)?;
-    if !root.is_absolute() {
-      return Err(io::Error::new(io::ErrorKind::InvalidInput, "database root must be absolute"));
+    let canonical_root: PathBuf = file_system
+      .canonicalize_directory(root)
+      .map_err(|error: io::Error| db7_err::with_path(p!(BmnTWXvXyW), error, root))?;
+    if !canonical_root.is_absolute() {
+      return Err(
+        db7_err::DbError::new(
+          db7_err::ErrorCode::DatabaseRootMustBeAbsolute,
+          p!(l1WCLVO8pA),
+          "database root must be absolute",
+          vec![
+            db7_err::ErrorParameter::Path {
+              name: "path",
+              value: canonical_root,
+            },
+            db7_err::ErrorParameter::Path {
+              name: "requested_path",
+              value: root.to_path_buf(),
+            },
+          ],
+        )
+        .into_io(io::ErrorKind::InvalidInput),
+      );
     }
-    Ok(root)
+    Ok(canonical_root)
   }
 
   /// Возвращает абсолютный путь к корню БД.

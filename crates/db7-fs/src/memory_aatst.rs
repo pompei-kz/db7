@@ -98,7 +98,24 @@ fn set_len__discards_truncated_bytes_and_zero_fills_extension() -> io::Result<()
   //
   //
 
-  assert_eq!(past_end.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+  let past_end: io::Error = past_end.unwrap_err();
+  assert_eq!(past_end.kind(), io::ErrorKind::UnexpectedEof);
+  let detail: &db7_err::DbError = db7_err::find_db_error(&past_end).unwrap();
+  assert_eq!(detail.code(), db7_err::ErrorCode::IoUnexpectedEof);
+  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Path {
+    name: "path",
+    value: path.clone()
+  }));
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Unsigned { name: "offset", value: 1 })
+  );
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Unsigned { name: "size", value: 2 })
+  );
 
   assert_eq!(fs.read(&path)?, [1, 2, 0, 0]);
   Ok(())

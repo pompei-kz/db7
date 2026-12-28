@@ -77,6 +77,14 @@ fn rejects_unknown_commands_and_extra_arguments() {
 
     assert!(output.stdout.is_empty(), "{args:?}");
     assert!(!output.stderr.is_empty(), "{args:?}");
+    let error: String = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+      error.starts_with(&format!(
+        "b2MEkR9pHD :: [{}] ",
+        db7_err::ErrorCode::CommandLineArgumentsInvalid.number()
+      )),
+      "{error}"
+    );
   }
 }
 
@@ -114,4 +122,6 @@ fn tui_requires_an_interactive_terminal() {
 
   let error: String = String::from_utf8(output.stderr).unwrap();
   assert!(error.contains("нужен интерактивный терминал"), "{error}");
+  assert!(error.contains("stdin_is_terminal: false"), "{error}");
+  assert!(error.contains("stdout_is_terminal: false"), "{error}");
 }

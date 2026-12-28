@@ -2,6 +2,8 @@
 //!
 //! Задаёт отдельные наборы сегментных файлов для основных данных и аппендикса и предоставляет операции с ними.
 
+use db7_err::p;
+
 use std::{
   io,
   path::{Path, PathBuf},
@@ -76,10 +78,17 @@ impl PhysicalTable {
     let path: PathBuf = line.structure_path().with_extension("versions");
     let fs: Arc<dyn FileSystem> = cache.file_system().clone();
     blocking::unblock(move || {
-      let file: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateNew)?;
-      file.write_all_at(0, VERSION_MARKER)?;
-      file.sync_all()?;
+      let file: Box<dyn StorageFile> = fs
+        .open(&path, FileMode::CreateNew)
+        .map_err(|error: io::Error| db7_err::with_path(p!(gA8NIvGTQw), error, &path))?;
+      file
+        .write_all_at(0, VERSION_MARKER)
+        .map_err(|error: io::Error| db7_err::with_path(p!(iHkzY3aJQO), error, &path))?;
+      file
+        .sync_all()
+        .map_err(|error: io::Error| db7_err::with_path(p!(K4B9sj7txR), error, &path))?;
       fs.sync_directory(path.parent().expect("table directory"))
+        .map_err(|error: io::Error| db7_err::with_path(p!(Qy9IZkxb9X), error, path.parent().expect("table directory")))
     })
     .await?;
     Ok(Self { id, versioned: true, line })
@@ -93,15 +102,53 @@ impl PhysicalTable {
     let path: PathBuf = line.structure_path().with_extension("versions");
     let fs: Arc<dyn FileSystem> = cache.file_system().clone();
     let versioned: bool = blocking::unblock(move || {
-      let file: Box<dyn StorageFile> = match fs.open(&path, FileMode::Read) {
+      let file: Box<dyn StorageFile> = match fs
+        .open(&path, FileMode::Read)
+        .map_err(|error: io::Error| db7_err::with_path(p!(V26kiyuMj3), error, &path))
+      {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
       };
       let mut bytes: [u8; 5] = [0; 5];
-      file.read_exact_at(0, &mut bytes)?;
-      if bytes != VERSION_MARKER || file.size_bytes()? != bytes.len() as u64 {
-        return Err(invalid("invalid row version format marker"));
+      file
+        .read_exact_at(0, &mut bytes)
+        .map_err(|error: io::Error| db7_err::with_path(p!(MuIxJ4szxB), error, &path))?;
+      let file_size: Option<u64> = if bytes == VERSION_MARKER {
+        Some(
+          file
+            .size_bytes()
+            .map_err(|error: io::Error| db7_err::with_path(p!(h5VecqOylM), error, &path))?,
+        )
+      } else {
+        None
+      };
+      if file_size != Some(bytes.len() as u64) {
+        let mut parameters: Vec<db7_err::ErrorParameter> = vec![
+          db7_err::ErrorParameter::Path { name: "path", value: path },
+          db7_err::ErrorParameter::Unsigned {
+            name: "expected_size",
+            value: bytes.len() as u64,
+          },
+          db7_err::ErrorParameter::Text {
+            name: "actual_marker",
+            value: format!("{bytes:02x?}"),
+          },
+        ];
+        if let Some(size) = file_size {
+          parameters.push(db7_err::ErrorParameter::Unsigned {
+            name: "actual_size",
+            value: size,
+          });
+        }
+        return Err(db7_err::with_parameters(
+          invalid(
+            p!(GifehV4SQc),
+            db7_err::ErrorCode::InvalidRowVersionFormatMarker,
+            "invalid row version format marker",
+          ),
+          parameters,
+        ));
       }
       Ok(true)
     })
@@ -171,7 +218,16 @@ impl PhysicalTable {
 
   /// Читает заголовок и тело версии по её адресу.
   pub async fn read(&self, address: RowVersionRef) -> io::Result<(RowVersionHeader_DATA, Vec<u8>)> {
-    self.read_slot(address).await?.ok_or_else(|| invalid("row version slot is empty"))
+    self.read_slot(address).await?.ok_or_else(|| {
+      with_row_address(
+        invalid(
+          p!(RzE3NJEae8),
+          db7_err::ErrorCode::RowVersionSlotIsEmpty,
+          "row version slot is empty",
+        ),
+        address,
+      )
+    })
   }
 
   /// Читает версию по адресу. Пустой слот возвращает `None`.
@@ -181,7 +237,10 @@ impl PhysicalTable {
     self
       .read_segment(Data, address.segment, |segment: Segment<'_>| {
         if address.tuple_index >= segment.tuple_count() {
-          return Err(invalid("unknown row version"));
+          return Err(with_row_address(
+            invalid(p!(y8iaUaPxqB), db7_err::ErrorCode::UnknownRowVersion, "unknown row version"),
+            address,
+          ));
         }
         segment
           .tuple(address.tuple_index)
@@ -228,7 +287,12 @@ impl PhysicalTable {
   pub async fn write_header(&mut self, address: RowVersionRef, header: RowVersionHeader_DATA) -> io::Result<()> {
     self.check_address(address)?;
     let mut tuples: Vec<Vec<u8>> = self.tuples(address.segment).await?;
-    let tuple: &mut Vec<u8> = tuples.get_mut(address.tuple_index).ok_or_else(|| invalid("unknown row version"))?;
+    let tuple: &mut Vec<u8> = tuples.get_mut(address.tuple_index).ok_or_else(|| {
+      with_row_address(
+        invalid(p!(gsrIMz8KGp), db7_err::ErrorCode::UnknownRowVersion, "unknown row version"),
+        address,
+      )
+    })?;
     let order: ByteOrder = self.line.metadata().data_byte_order;
     RowVersionHeader_DATA::decode(tuple, order)?;
     header.write(tuple, order);
@@ -260,7 +324,12 @@ impl PhysicalTable {
   pub async fn remove_version(&mut self, address: RowVersionRef) -> io::Result<()> {
     self.check_address(address)?;
     let mut tuples: Vec<Vec<u8>> = self.tuples(address.segment).await?;
-    let tuple: &mut Vec<u8> = tuples.get_mut(address.tuple_index).ok_or_else(|| invalid("unknown row version"))?;
+    let tuple: &mut Vec<u8> = tuples.get_mut(address.tuple_index).ok_or_else(|| {
+      with_row_address(
+        invalid(p!(DFCDKyVwSu), db7_err::ErrorCode::UnknownRowVersion, "unknown row version"),
+        address,
+      )
+    })?;
     tuple.clear();
     let slices: Vec<&[u8]> = tuples.iter().map(Vec::as_slice).collect();
     self.write_tuples(Data, address.segment, &slices).await
@@ -274,7 +343,18 @@ impl PhysicalTable {
 
   fn check_row_versions(&self) -> io::Result<()> {
     if !self.versioned {
-      return Err(io::Error::new(io::ErrorKind::InvalidInput, "table has no row version headers"));
+      return Err(db7_err::with_parameter(
+        db7_err::new(
+          p!(m5VZKFLEi6),
+          db7_err::ErrorCode::TableHasNoRowVersionHeaders,
+          io::ErrorKind::InvalidInput,
+          "table has no row version headers",
+        ),
+        db7_err::ErrorParameter::Unsigned {
+          name: "table_id",
+          value: self.id.get().into(),
+        },
+      ));
     }
     Ok(())
   }
@@ -282,7 +362,21 @@ impl PhysicalTable {
   fn check_address(&self, address: RowVersionRef) -> io::Result<()> {
     self.check_row_versions()?;
     if address.data_line_id != self.id {
-      return Err(io::Error::new(io::ErrorKind::InvalidInput, "row belongs to another table"));
+      return Err(with_row_address(
+        db7_err::with_parameter(
+          db7_err::new(
+            p!(BSaYbBR0W6),
+            db7_err::ErrorCode::RowBelongsToAnotherTable,
+            io::ErrorKind::InvalidInput,
+            "row belongs to another table",
+          ),
+          db7_err::ErrorParameter::Unsigned {
+            name: "expected_table_id",
+            value: self.id.get().into(),
+          },
+        ),
+        address,
+      ));
     }
     Ok(())
   }
@@ -298,8 +392,28 @@ impl PhysicalTable {
   }
 }
 
-fn invalid(message: &'static str) -> io::Error {
-  io::Error::new(io::ErrorKind::InvalidData, message)
+fn invalid(place_id: db7_err::PlaceId, code: db7_err::ErrorCode, message: &'static str) -> io::Error {
+  db7_err::new(place_id, code, io::ErrorKind::InvalidData, message)
+}
+
+fn with_row_address(error: io::Error, address: RowVersionRef) -> io::Error {
+  db7_err::with_parameters(
+    error,
+    [
+      db7_err::ErrorParameter::Unsigned {
+        name: "table_id",
+        value: address.data_line_id.get().into(),
+      },
+      db7_err::ErrorParameter::Unsigned {
+        name: "segment_index",
+        value: address.segment.0,
+      },
+      db7_err::ErrorParameter::Unsigned {
+        name: "tuple_index",
+        value: address.tuple_index as u64,
+      },
+    ],
+  )
 }
 
 #[cfg(test)]

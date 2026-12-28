@@ -2,6 +2,8 @@
 //!
 //! Обрабатывает нажатия клавиш, отрисовывает экран и восстанавливает режим терминала при выходе.
 
+use db7_err::p;
+
 use std::io::{self, IsTerminal};
 
 use crossterm::{
@@ -26,19 +28,42 @@ const ACCENT: Color = Color::Rgb(130, 225, 204);
 ///
 /// Возвращает ошибку, если ввод или вывод не подключён к терминалу либо терминальная операция завершилась с ошибкой.
 pub fn run() -> io::Result<()> {
-  if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-    return Err(io::Error::other("Для TUI нужен интерактивный терминал."));
+  let stdin_is_terminal: bool = io::stdin().is_terminal();
+  let stdout_is_terminal: bool = io::stdout().is_terminal();
+  if !stdin_is_terminal || !stdout_is_terminal {
+    return Err(db7_err::with_parameters(
+      db7_err::other(
+        p!(Y4FW5TEF3G),
+        db7_err::ErrorCode::TuiRequiresInteractiveTerminal,
+        "Для TUI нужен интерактивный терминал.",
+      ),
+      [
+        db7_err::ErrorParameter::Boolean {
+          name: "stdin_is_terminal",
+          value: stdin_is_terminal,
+        },
+        db7_err::ErrorParameter::Boolean {
+          name: "stdout_is_terminal",
+          value: stdout_is_terminal,
+        },
+      ],
+    ));
   }
 
-  enable_raw_mode()?;
+  enable_raw_mode().map_err(|error: io::Error| db7_err::with_operation(p!(CQSKgGGgLx), error, "включение режима терминала"))?;
   let _restore_terminal: RestoreTerminal = RestoreTerminal;
-  execute!(io::stdout(), EnterAlternateScreen)?;
-  let mut terminal: Terminal<CrosstermBackend<io::Stdout>> = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+  execute!(io::stdout(), EnterAlternateScreen)
+    .map_err(|error: io::Error| db7_err::with_operation(p!(U6veQ7wuOU), error, "открытие альтернативного экрана"))?;
+  let mut terminal: Terminal<CrosstermBackend<io::Stdout>> = Terminal::new(CrosstermBackend::new(io::stdout()))
+    .map_err(|error: io::Error| db7_err::with_operation(p!(AOTIqzqFlk), error, "инициализация терминала"))?;
   let mut selected: usize = 0;
 
   loop {
-    terminal.draw(|frame: &mut Frame<'_>| draw(frame, selected))?;
-    if let Event::Key(key) = event::read()?
+    terminal
+      .draw(|frame: &mut Frame<'_>| draw(frame, selected))
+      .map_err(|error: io::Error| db7_err::with_operation(p!(gENaI2G3hf), error, "отрисовка терминала"))?;
+    if let Event::Key(key) =
+      event::read().map_err(|error: io::Error| db7_err::with_operation(p!(c6Cf1sznhn), error, "чтение события терминала"))?
       && key.kind == KeyEventKind::Press
     {
       match key.code {

@@ -2,6 +2,8 @@
 //!
 //! Замораживает подтверждённых создателей и удаляет ссылки, исход которых уже одинаков для всех снимков.
 
+use db7_err::p;
+
 use std::{collections::BTreeSet, io};
 
 use db7_storage::{DataLineId, RowVersionHeader_DATA, RowVersionRef, SegmentIndex};
@@ -12,6 +14,36 @@ use crate::{
   manager::DatabaseState,
   visibility::{self, Outcome},
 };
+
+fn maintenance_error(
+  error: io::Error,
+  database: &OperationDatabase,
+  state: &DatabaseState,
+  overlapping: bool,
+  next: Option<TransactionShortId>,
+) -> io::Error {
+  let mut parameters: Vec<db7_err::ErrorParameter> = vec![
+    db7_err::ErrorParameter::Path {
+      name: "database_root",
+      value: database.database().root().to_path_buf(),
+    },
+    db7_err::ErrorParameter::Unsigned {
+      name: "registered_tables",
+      value: state.tables.len() as u64,
+    },
+    db7_err::ErrorParameter::Boolean {
+      name: "overlapping",
+      value: overlapping,
+    },
+  ];
+  if let Some(id) = next {
+    parameters.push(db7_err::ErrorParameter::Unsigned {
+      name: "next_transaction_id",
+      value: id.get().into(),
+    });
+  }
+  db7_err::with_parameters(error, parameters)
+}
 
 impl OperationDatabase {
   /// Освобождает устаревшие ссылки и при достижении границы переводит БД в следующий режим выдачи.
@@ -32,8 +64,26 @@ impl OperationDatabase {
     }
     if boundary {
       let registered: Vec<DataLineId> = state.tables.keys().copied().collect();
-      if !confirm_complete_catalog(&registered)? {
-        return Err(io::Error::other("transaction rollover requires a complete catalog"));
+      if !confirm_complete_catalog(&registered).map_err(|error: io::Error| {
+        maintenance_error(
+          db7_err::with_operation(p!(Z7h43WksuC), error, "проверка полноты каталога"),
+          self,
+          &state,
+          overlapping,
+          next,
+        )
+      })? {
+        return Err(maintenance_error(
+          db7_err::other(
+            p!(VJrdx5n0rI),
+            db7_err::ErrorCode::TransactionRolloverRequiresACompleteCatalog,
+            "transaction rollover requires a complete catalog",
+          ),
+          self,
+          &state,
+          overlapping,
+          next,
+        ));
       }
       abort_blocking_contexts(&mut state, overlapping).await?;
     }
@@ -41,7 +91,17 @@ impl OperationDatabase {
     let blocked: bool = clean_tables(&mut state, overlapping).await?;
     if boundary {
       if blocked {
-        return Err(io::Error::other("transaction IDs still referenced by row versions"));
+        return Err(maintenance_error(
+          db7_err::other(
+            p!(V60ZkHBFLY),
+            db7_err::ErrorCode::TransactionIdsStillReferencedByRowVersions,
+            "transaction IDs still referenced by row versions",
+          ),
+          self,
+          &state,
+          overlapping,
+          next,
+        ));
       }
       if overlapping {
         state.transactions.end_overlap(true).await?;

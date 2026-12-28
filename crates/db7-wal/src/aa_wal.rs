@@ -2,6 +2,8 @@
 //!
 //! Определяет ссылки на записи, параметры двоичного формата и демонстрационный тип записи.
 
+use db7_err::p;
+
 use std::io;
 
 use db7_common::ByteOrder;
@@ -38,7 +40,30 @@ impl Default for WalOptions {
 impl WalOptions {
   pub(crate) fn validate(self, memory_limit: usize) -> io::Result<()> {
     if self.segment_size_bytes < HEADER_BYTES as u32 || self.segment_size_bytes as usize > memory_limit || self.segment_count_on_file == 0 {
-      return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid WAL segment geometry"));
+      return Err(db7_err::with_parameter(
+        db7_err::with_parameter(
+          db7_err::with_parameter(
+            db7_err::new(
+              p!(RWg5BeJOTq),
+              db7_err::ErrorCode::InvalidWalSegmentGeometry,
+              io::ErrorKind::InvalidInput,
+              "invalid WAL segment geometry",
+            ),
+            db7_err::ErrorParameter::Unsigned {
+              name: "segment_size",
+              value: self.segment_size_bytes.into(),
+            },
+          ),
+          db7_err::ErrorParameter::Unsigned {
+            name: "segments_per_file",
+            value: self.segment_count_on_file.into(),
+          },
+        ),
+        db7_err::ErrorParameter::Unsigned {
+          name: "memory_limit",
+          value: memory_limit as u64,
+        },
+      ));
     }
     Ok(())
   }
@@ -74,10 +99,33 @@ impl WalRecordRef_DATA {
     let offset: u64 = u64::from(self.offset_in_segment) + count as u64;
     let size: u64 = u64::from(size);
     Ok(Self {
-      segment_index: self
-        .segment_index
-        .checked_add(offset / size)
-        .ok_or_else(|| invalid("WAL segment index overflow"))?,
+      segment_index: self.segment_index.checked_add(offset / size).ok_or_else(|| {
+        db7_err::with_parameters(
+          invalid(
+            p!(DPwsZwuDD4),
+            db7_err::ErrorCode::WalSegmentIndexOverflow,
+            "WAL segment index overflow",
+          ),
+          [
+            db7_err::ErrorParameter::Unsigned {
+              name: "segment_index",
+              value: self.segment_index,
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "offset",
+              value: self.offset_in_segment.into(),
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "advance_size",
+              value: count as u64,
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "segment_size",
+              value: size,
+            },
+          ],
+        )
+      })?,
       offset_in_segment: (offset % size) as u32,
     })
   }
@@ -141,15 +189,37 @@ impl WalRecordHeader_DATA {
     let encoded: Self = bytemuck::cast(bytes);
     let Self { length_bytes, record_type }: Self = encoded.convert(order);
     if !(HEADER_BYTES as u32..=size).contains(&length_bytes) {
-      return Err(invalid("invalid WAL record length"));
+      return Err(db7_err::with_parameters(
+        invalid(
+          p!(pWxBlSSbMz),
+          db7_err::ErrorCode::InvalidWalRecordLength,
+          "invalid WAL record length",
+        ),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "record_length",
+            value: length_bytes.into(),
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "segment_size",
+            value: size.into(),
+          },
+        ],
+      ));
     }
     if record_type != 1 {
-      return Err(invalid("unknown WAL record type"));
+      return Err(db7_err::with_parameter(
+        invalid(p!(PKtX745Aoq), db7_err::ErrorCode::UnknownWalRecordType, "unknown WAL record type"),
+        db7_err::ErrorParameter::Unsigned {
+          name: "record_type",
+          value: record_type.into(),
+        },
+      ));
     }
     Ok(Self { length_bytes, record_type })
   }
 }
 
-pub(crate) fn invalid(message: &'static str) -> io::Error {
-  io::Error::new(io::ErrorKind::InvalidData, message)
+pub(crate) fn invalid(place_id: db7_err::PlaceId, code: db7_err::ErrorCode, message: &'static str) -> io::Error {
+  db7_err::new(place_id, code, io::ErrorKind::InvalidData, message)
 }

@@ -2,6 +2,8 @@
 //!
 //! Читает и меняет сегменты через зеркало, подтверждает записанные данные и управляет позицией повтора.
 
+use db7_err::p;
+
 use std::{
   io,
   path::{Path, PathBuf},
@@ -106,20 +108,54 @@ impl Wal {
     let fs: Arc<dyn FileSystem> = cache.file_system().clone();
     let prefix_for_io: String = prefix.clone();
     let (directory, lease, meta): (PathBuf, Box<dyn StorageFile>, WalMeta) = blocking::unblock(move || {
-      let directory: PathBuf = fs.canonicalize_directory(&directory)?;
-      let relative: &Path = directory
-        .strip_prefix(&root)
-        .map_err(|_: std::path::StripPrefixError| io::Error::new(io::ErrorKind::InvalidInput, "WAL directory is outside the database"))?;
+      let directory: PathBuf = fs
+        .canonicalize_directory(&directory)
+        .map_err(|error: io::Error| db7_err::with_path(p!(LH80KEFHmU), error, &directory))?;
+      let relative: &Path = directory.strip_prefix(&root).map_err(|error: std::path::StripPrefixError| {
+        db7_err::with_parameter(
+          db7_err::with_parameter(
+            db7_err::reclassify(
+              p!(Lj2a2j6MUS),
+              db7_err::ErrorCode::WalDirectoryIsOutsideTheDatabase,
+              io::ErrorKind::InvalidInput,
+              "WAL directory is outside the database",
+              io::Error::new(io::ErrorKind::InvalidInput, error),
+            ),
+            db7_err::ErrorParameter::Path {
+              name: "path",
+              value: directory.clone(),
+            },
+          ),
+          db7_err::ErrorParameter::Path {
+            name: "database_root",
+            value: root.clone(),
+          },
+        )
+      })?;
       let path: PathBuf = directory.join(format!("{prefix_for_io}.meta"));
       if create.is_some() {
         let stem: String = format!("{prefix_for_io}.");
-        for name in fs.read_dir_names(&directory)? {
+        for name in fs
+          .read_dir_names(&directory)
+          .map_err(|error: io::Error| db7_err::with_path(p!(jzQ72NkwcE), error, &directory))?
+        {
           if name
             .to_str()
             .and_then(|name: &str| name.strip_prefix(&stem))
             .is_some_and(|suffix: &str| !suffix.is_empty() && suffix.bytes().all(|byte: u8| byte.is_ascii_digit()))
           {
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "WAL segment files already exist"));
+            return Err(db7_err::with_parameter(
+              db7_err::new(
+                p!(tzui2oNcBq),
+                db7_err::ErrorCode::WalSegmentFilesAlreadyExist,
+                io::ErrorKind::AlreadyExists,
+                "WAL segment files already exist",
+              ),
+              db7_err::ErrorParameter::Path {
+                name: "path",
+                value: directory.join(&name),
+              },
+            ));
           }
         }
       }
@@ -128,14 +164,35 @@ impl Wal {
       } else {
         FileMode::ReadWrite
       };
-      let lease: Box<dyn StorageFile> = fs.open(&path, mode)?;
-      lease.try_lock()?;
+      let lease: Box<dyn StorageFile> = fs
+        .open(&path, mode)
+        .map_err(|error: io::Error| db7_err::with_path(p!(IaVyLD943J), error, &path))?;
+      lease
+        .try_lock()
+        .map_err(|error: io::Error| db7_err::with_path(p!(k3pz51xsRZ), error, &path))?;
       let meta: WalMeta = if let Some(meta) = create {
-        wal_meta::store(lease.as_ref(), meta)?;
-        fs.sync_directory(&directory)?;
+        wal_meta::store(lease.as_ref(), meta).map_err(|error: io::Error| {
+          db7_err::with_parameter(
+            error,
+            db7_err::ErrorParameter::Path {
+              name: "path",
+              value: path.clone(),
+            },
+          )
+        })?;
+        fs.sync_directory(&directory)
+          .map_err(|error: io::Error| db7_err::with_path(p!(F4HgszBQp7), error, &directory))?;
         meta
       } else {
-        wal_meta::load(lease.as_ref())?
+        wal_meta::load(lease.as_ref()).map_err(|error: io::Error| {
+          db7_err::with_parameter(
+            error,
+            db7_err::ErrorParameter::Path {
+              name: "path",
+              value: path.clone(),
+            },
+          )
+        })?
       };
       Ok::<_, io::Error>((relative.to_path_buf(), lease, meta))
     })
@@ -168,7 +225,30 @@ impl Wal {
       .ok()
       .and_then(|length: u32| length.checked_add(HEADER_BYTES as u32))
       .filter(|&length: &u32| length <= size)
-      .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "WAL record exceeds segment size"))?;
+      .ok_or_else(|| {
+        db7_err::with_parameters(
+          db7_err::new(
+            p!(J1ldMnfORN),
+            db7_err::ErrorCode::WalRecordExceedsSegmentSize,
+            io::ErrorKind::InvalidInput,
+            "WAL record exceeds segment size",
+          ),
+          [
+            db7_err::ErrorParameter::Unsigned {
+              name: "payload_size",
+              value: payload.len() as u64,
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "header_size",
+              value: HEADER_BYTES as u64,
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "segment_size",
+              value: size.into(),
+            },
+          ],
+        )
+      })?;
     let start: WalRecordRef_DATA = self.end;
     let end: WalRecordRef_DATA = start.advance(length_bytes as usize, size)?;
     let header: WalRecordHeader_DATA = WalRecordHeader_DATA {
@@ -214,6 +294,7 @@ impl Wal {
       blocking::unblock(move || {
         let _lease: Arc<dyn StorageFile> = lease;
         fs.sync_directory(&directory)
+          .map_err(|error: io::Error| db7_err::with_path(p!(IyAIgRkIjd), error, &directory))
       })
       .await?;
       self.publish(self.meta.redo, self.end).await?;
@@ -227,17 +308,57 @@ impl Wal {
   pub async fn read_next(&self, position: WalRecordRef_DATA) -> io::Result<Option<(WalRecord, WalRecordRef_DATA)>> {
     let size: u32 = self.meta.options.segment_size_bytes;
     if position.offset_in_segment >= size || position > self.meta.durable_end {
-      return Err(invalid("WAL record reference is outside the confirmed range"));
+      return Err(db7_err::with_parameter(
+        db7_err::with_parameter(
+          invalid(
+            p!(OlQ6OiAaIa),
+            db7_err::ErrorCode::WalRecordReferenceOutsideConfirmedRange,
+            "WAL record reference is outside the confirmed range",
+          ),
+          db7_err::ErrorParameter::Unsigned {
+            name: "segment_index",
+            value: position.segment_index,
+          },
+        ),
+        db7_err::ErrorParameter::Unsigned {
+          name: "offset",
+          value: position.offset_in_segment.into(),
+        },
+      ));
     }
     if position == self.meta.durable_end {
       return Ok(None);
     }
     let mut bytes: [u8; HEADER_BYTES] = [0; HEADER_BYTES];
     let payload_start: WalRecordRef_DATA = self.read_bytes(position, &mut bytes).await?;
-    let header: WalRecordHeader_DATA = WalRecordHeader_DATA::decode(bytes, self.meta.options.byte_order, size)?;
+    let header: WalRecordHeader_DATA = WalRecordHeader_DATA::decode(bytes, self.meta.options.byte_order, size)
+      .map_err(|error: io::Error| with_wal_position(error, position))?;
     let payload_size: usize = header.length_bytes as usize - HEADER_BYTES;
     if payload_start.advance(payload_size, size)? > self.meta.durable_end {
-      return Err(invalid("incomplete WAL record in confirmed range"));
+      return Err(db7_err::with_parameters(
+        with_wal_position(
+          invalid(
+            p!(KSH8cNRPT8),
+            db7_err::ErrorCode::IncompleteWalRecordInConfirmedRange,
+            "incomplete WAL record in confirmed range",
+          ),
+          position,
+        ),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "payload_size",
+            value: payload_size as u64,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "durable_segment_index",
+            value: self.meta.durable_end.segment_index,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "durable_offset",
+            value: self.meta.durable_end.offset_in_segment.into(),
+          },
+        ],
+      ));
     }
     let mut payload: Vec<u8> = vec![0; payload_size];
     let next: WalRecordRef_DATA = self.read_bytes(payload_start, &mut payload).await?;
@@ -249,7 +370,12 @@ impl Wal {
   pub async fn replay(&self, mut apply: impl FnMut(WalRecordRef_DATA, WalRecord) -> io::Result<()>) -> io::Result<()> {
     let mut position: WalRecordRef_DATA = self.meta.redo;
     while let Some((record, next)) = self.read_next(position).await? {
-      apply(position, record)?;
+      apply(position, record).map_err(|error: io::Error| {
+        with_wal_position(
+          db7_err::with_operation(p!(N5Y3bzKq8w), error, "применение записи журнала"),
+          position,
+        )
+      })?;
       position = next;
     }
     Ok(())
@@ -261,7 +387,15 @@ impl Wal {
   pub async fn checkpoint(&mut self, flush_metadata: impl AsyncFnOnce() -> io::Result<()>) -> io::Result<WalRecordRef_DATA> {
     let end: WalRecordRef_DATA = self.sync().await?;
     self.cache.flush_all().await?;
-    flush_metadata().await?;
+    flush_metadata().await.map_err(|error: io::Error| {
+      db7_err::with_parameters(
+        with_wal_position(db7_err::with_operation(p!(q9wTC4xyF2), error, "сброс метаданных БД"), end),
+        [db7_err::ErrorParameter::Path {
+          name: "database_root",
+          value: self.cache.database_root().to_path_buf(),
+        }],
+      )
+    })?;
     if self.meta.redo < end {
       self.interrupted = true;
       self.publish(end, end).await?;
@@ -272,7 +406,21 @@ impl Wal {
 
   fn ensure_ready(&self) -> io::Result<()> {
     if self.interrupted {
-      return Err(io::Error::other("WAL must be reopened after an interrupted update"));
+      return Err(db7_err::with_parameter(
+        db7_err::other(
+          p!(OoIe4yazfQ),
+          db7_err::ErrorCode::WalMustBeReopenedAfterAnInterruptedUpdate,
+          "WAL must be reopened after an interrupted update",
+        ),
+        db7_err::ErrorParameter::Path {
+          name: "path",
+          value: self
+            .cache
+            .database_root()
+            .join(&self.directory)
+            .join(format!("{}.meta", self.prefix)),
+        },
+      ));
     }
     Ok(())
   }
@@ -282,7 +430,32 @@ impl Wal {
     let size: u64 = self.meta.options.segment_size_bytes.into();
     let file: u64 = position.segment_index / per_file;
     let offset: u64 = (position.segment_index % per_file) * size;
-    offset.checked_add(size).ok_or_else(|| invalid("WAL file offset overflow"))?;
+    offset.checked_add(size).ok_or_else(|| {
+      db7_err::with_parameters(
+        with_wal_position(
+          invalid(
+            p!(ygBMU7U4Qs),
+            db7_err::ErrorCode::WalFileOffsetOverflow,
+            "WAL file offset overflow",
+          ),
+          position,
+        ),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "file_index",
+            value: file,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "offset",
+            value: offset,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "segment_size",
+            value: size,
+          },
+        ],
+      )
+    })?;
     Ok(SegmentKey {
       line: self.line,
       path: self.directory.join(format!("{}.{file}", self.prefix)),
@@ -303,14 +476,52 @@ impl Wal {
     };
     blocking::unblock(move || {
       let _lease: Arc<dyn StorageFile> = lease;
-      let file: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateIfMissing)?;
-      let len: u64 = file.size_bytes()?;
+      let file: Box<dyn StorageFile> = fs
+        .open(&path, FileMode::CreateIfMissing)
+        .map_err(|error: io::Error| db7_err::with_path(p!(P2Qa3h088Z), error, &path))?;
+      let len: u64 = file
+        .size_bytes()
+        .map_err(|error: io::Error| db7_err::with_path(p!(hz82Bxr6Mt), error, &path))?;
       if len < offset + confirmed_bytes {
-        return Err(invalid("missing WAL segment before append position"));
+        return Err(db7_err::with_parameters(
+          invalid(
+            p!(KIaGS5rDRc),
+            db7_err::ErrorCode::MissingWalSegmentBeforeAppendPosition,
+            "missing WAL segment before append position",
+          ),
+          [
+            db7_err::ErrorParameter::Path {
+              name: "path",
+              value: path.clone(),
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "actual_size",
+              value: len,
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "segment_offset",
+              value: offset,
+            },
+            db7_err::ErrorParameter::Unsigned {
+              name: "confirmed_bytes",
+              value: confirmed_bytes,
+            },
+          ],
+        ));
       }
       if len < end {
-        file.set_len(end)?;
-        file.sync_all()?;
+        file.set_len(end).map_err(|error: io::Error| {
+          db7_err::with_parameter(
+            db7_err::with_path(p!(DKSCKU7P51), error, &path),
+            db7_err::ErrorParameter::Unsigned {
+              name: "length",
+              value: end,
+            },
+          )
+        })?;
+        file
+          .sync_all()
+          .map_err(|error: io::Error| db7_err::with_path(p!(cPm0EPlNkF), error, &path))?;
       }
       Ok(())
     })
@@ -321,7 +532,30 @@ impl Wal {
     let size: u32 = self.meta.options.segment_size_bytes;
     let end: WalRecordRef_DATA = position.advance(bytes.len(), size)?;
     if end > self.meta.durable_end {
-      return Err(invalid("incomplete WAL record in confirmed range"));
+      return Err(db7_err::with_parameters(
+        with_wal_position(
+          invalid(
+            p!(KVmJmQ2pOW),
+            db7_err::ErrorCode::IncompleteWalRecordInConfirmedRange,
+            "incomplete WAL record in confirmed range",
+          ),
+          position,
+        ),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "requested_size",
+            value: bytes.len() as u64,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "durable_segment_index",
+            value: self.meta.durable_end.segment_index,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "durable_offset",
+            value: self.meta.durable_end.offset_in_segment.into(),
+          },
+        ],
+      ));
     }
     while !bytes.is_empty() {
       let offset: usize = position.offset_in_segment as usize;
@@ -339,11 +573,19 @@ impl Wal {
   }
 
   async fn publish(&mut self, redo: WalRecordRef_DATA, durable_end: WalRecordRef_DATA) -> io::Result<()> {
-    let generation: u64 = self
-      .meta
-      .generation
-      .checked_add(1)
-      .ok_or_else(|| invalid("WAL metadata generation exhausted"))?;
+    let generation: u64 = self.meta.generation.checked_add(1).ok_or_else(|| {
+      db7_err::with_parameter(
+        invalid(
+          p!(zkiBevJcKx),
+          db7_err::ErrorCode::WalMetadataGenerationExhausted,
+          "WAL metadata generation exhausted",
+        ),
+        db7_err::ErrorParameter::Unsigned {
+          name: "generation",
+          value: self.meta.generation,
+        },
+      )
+    })?;
     let meta: WalMeta = WalMeta {
       redo,
       durable_end,
@@ -351,7 +593,23 @@ impl Wal {
       ..self.meta
     };
     let lease: Arc<dyn StorageFile> = self.lease.clone();
-    blocking::unblock(move || wal_meta::store(lease.as_ref(), meta)).await?;
+    let metadata_path: PathBuf = self
+      .cache
+      .database_root()
+      .join(&self.directory)
+      .join(format!("{}.meta", self.prefix));
+    blocking::unblock(move || {
+      wal_meta::store(lease.as_ref(), meta).map_err(|error: io::Error| {
+        db7_err::with_parameter(
+          error,
+          db7_err::ErrorParameter::Path {
+            name: "path",
+            value: metadata_path,
+          },
+        )
+      })
+    })
+    .await?;
     self.meta = meta;
     Ok(())
   }
@@ -361,6 +619,22 @@ impl Drop for Wal {
   fn drop(&mut self) {
     self.cache.discard_line(self.line);
   }
+}
+
+fn with_wal_position(error: io::Error, position: WalRecordRef_DATA) -> io::Error {
+  db7_err::with_parameters(
+    error,
+    [
+      db7_err::ErrorParameter::Unsigned {
+        name: "segment_index",
+        value: position.segment_index,
+      },
+      db7_err::ErrorParameter::Unsigned {
+        name: "record_offset",
+        value: position.offset_in_segment.into(),
+      },
+    ],
+  )
 }
 
 #[cfg(test)]

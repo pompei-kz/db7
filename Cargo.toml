@@ -31,5 +31,6 @@ edition = "2024"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 db7-cli = { path = "crates/db7-cli" }
+db7-err = { path = "crates/db7-err" }
 db7-server = { path = "crates/db7-server" }
 db7-tui = { path = "crates/db7-tui" }

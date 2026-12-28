@@ -156,7 +156,21 @@ async fn checkpoint__publishes_redo_only_after_successful_flush() -> io::Result<
   //
   //
 
-  assert!(failed.is_err());
+  let error: io::Error = failed.unwrap_err();
+  assert_eq!(error.kind(), io::ErrorKind::Other);
+  assert!(error.to_string().starts_with(&format!(
+    "q9wTC4xyF2 :: [{}] metadata flush failed",
+    db7_err::ErrorCode::ExternalIo.number()
+  )));
+  let detail: &db7_err::DbError = db7_err::find_db_error(&error).unwrap();
+  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Text {
+    name: "operation",
+    value: "сброс метаданных БД".into()
+  }));
+  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Path {
+    name: "database_root",
+    value: fs.directory().to_path_buf()
+  }));
   assert_eq!(redo_after_failure, WalRecordRef_DATA::default());
 
   assert_eq!(reopened.metadata().redo, end);
@@ -189,6 +203,20 @@ async fn read_next__rejects_truncated_confirmed_record() -> io::Result<()> {
   //
 
   assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+  let detail: &db7_err::DbError = db7_err::find_db_error(&error).unwrap();
+  assert_eq!(detail.code(), db7_err::ErrorCode::IncompleteWalRecordInConfirmedRange);
+  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Unsigned {
+    name: "segment_index",
+    value: start.segment_index
+  }));
+  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Unsigned {
+    name: "record_offset",
+    value: start.offset_in_segment.into()
+  }));
+  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Unsigned {
+    name: "payload_size",
+    value: 10
+  }));
   Ok(())
 }
 

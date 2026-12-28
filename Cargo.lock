@@ -330,6 +330,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "db7-cli",
+ "db7-err",
  "db7-server",
  "db7-tui",
 ]
@@ -337,6 +338,9 @@ dependencies = [
 [[package]]
 name = "db7-cli"
 version = "0.1.0"
+dependencies = [
+ "db7-err",
+]
 
 [[package]]
 name = "db7-common"
@@ -355,11 +359,15 @@ dependencies = [
 [[package]]
 name = "db7-err"
 version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+]
 
 [[package]]
 name = "db7-fs"
 version = "0.1.0"
 dependencies = [
+ "db7-err",
  "tempfile",
 ]
 
@@ -370,6 +378,7 @@ dependencies = [
  "async-lock",
  "db7-common",
  "db7-database",
+ "db7-err",
  "db7-fs",
  "db7-segment-cache-mirror",
  "db7-storage",
@@ -385,6 +394,7 @@ dependencies = [
  "async-lock",
  "blocking",
  "db7-database",
+ "db7-err",
  "db7-fs",
  "event-listener",
  "tokio",
@@ -395,6 +405,7 @@ name = "db7-server"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "db7-err",
  "db7-operation-context",
 ]
 
@@ -408,6 +419,7 @@ dependencies = [
  "bytemuck",
  "db7-common",
  "db7-database",
+ "db7-err",
  "db7-fs",
  "db7-segment-cache-mirror",
  "db7-tr",
@@ -423,6 +435,7 @@ dependencies = [
  "bytemuck",
  "db7-common",
  "db7-database",
+ "db7-err",
  "db7-fs",
  "db7-segment-cache-mirror",
  "tokio",
@@ -433,6 +446,7 @@ name = "db7-tui"
 version = "0.1.0"
 dependencies = [
  "crossterm",
+ "db7-err",
  "ratatui",
 ]
 
@@ -444,6 +458,7 @@ dependencies = [
  "bytemuck",
  "db7-common",
  "db7-database",
+ "db7-err",
  "db7-fs",
  "db7-segment-cache-mirror",
  "tokio",

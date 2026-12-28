@@ -46,6 +46,7 @@ async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Res
   drop(table);
 
   let table: PhysicalTable = PhysicalTable::open(fs.directory(), data_line_id, cache).await?;
+  let missing: Option<io::Error> = table.read(removed).await.err();
   let (updated, _): (RowVersionHeader_DATA, Vec<u8>) = table.read(neighbor).await?;
   let stored: [u8; 8] = table
     .read_segment(Data, neighbor.segment, |segment: Segment<'_>| {
@@ -56,6 +57,13 @@ async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Res
   //
 
   assert_eq!(empty, None);
+  let missing: io::Error = missing.unwrap();
+  let detail: &db7_err::DbError = db7_err::find_db_error(&missing).unwrap();
+  assert_eq!(detail.code(), db7_err::ErrorCode::RowVersionSlotIsEmpty);
+  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Unsigned {
+    name: "tuple_index",
+    value: removed.tuple_index as u64
+  }));
   assert_eq!(neighbor.data_line_id, data_line_id);
   assert_eq!(neighbor.tuple_index, 1);
   assert_eq!(appended.tuple_index, 2);

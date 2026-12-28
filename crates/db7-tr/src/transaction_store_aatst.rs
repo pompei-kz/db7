@@ -57,9 +57,28 @@ async fn packs_states_and_parents_and_reopens_without_reusing_ids() -> io::Resul
   //
   //
 
-  assert!(active_before_issue.is_err());
+  let unissued_error: io::Error = active_before_issue.unwrap_err();
+  let unissued_detail: &db7_err::DbError = db7_err::find_db_error(&unissued_error).unwrap();
+  assert_eq!(
+    unissued_detail.code(),
+    db7_err::ErrorCode::TransactionIdIsNotIssuedInTheCurrentEpoch
+  );
+  assert!(unissued_detail.parameters().contains(&db7_err::ErrorParameter::Unsigned {
+    name: "transaction_id",
+    value: 1
+  }));
   assert!(invalid_parent.is_err());
-  assert!(forbidden.is_err());
+  let forbidden_error: io::Error = forbidden.unwrap_err();
+  let forbidden_detail: &db7_err::DbError = db7_err::find_db_error(&forbidden_error).unwrap();
+  assert_eq!(forbidden_detail.code(), db7_err::ErrorCode::InvalidTransactionStateTransition);
+  assert!(forbidden_detail.parameters().contains(&db7_err::ErrorParameter::Text {
+    name: "current_state",
+    value: "Committed".into()
+  }));
+  assert!(forbidden_detail.parameters().contains(&db7_err::ErrorParameter::Text {
+    name: "target_state",
+    value: "Aborted".into()
+  }));
   assert!(no_parent.is_err());
   assert!(duplicate.is_err());
   assert_eq!(parent, unissued);
@@ -158,7 +177,9 @@ async fn begin__restores_last_confirmed_boundary_after_io_failure() -> io::Resul
     //
     //
 
-    assert!(failure.is_err());
+    let error: io::Error = failure.unwrap_err();
+    let message: String = error.to_string();
+    assert_eq!(&message[10..14], " :: ");
     assert!(interrupted.is_err());
     assert!(unseen.is_err());
 

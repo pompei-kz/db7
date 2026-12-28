@@ -8,8 +8,8 @@ use super::PlaceId;
 fn p__creates_ids_without_quotes() {
   //
   //
-  let letters: PlaceId = crate::p!(W8rQ4mN7xK);
-  let digits: PlaceId = crate::p!(4928501736);
+  let letters: PlaceId = p!(W8rQ4mN7xK);
+  let digits: PlaceId = p!(4928501736);
   //
   //
 

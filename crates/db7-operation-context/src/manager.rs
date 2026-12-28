@@ -2,6 +2,8 @@
 //!
 //! Менеджер хранит операционные в памяти, а состояние БД сериализует публикацию транзакций и снимков.
 
+use db7_err::p;
+
 use std::{
   collections::{BTreeMap, BTreeSet},
   io,
@@ -74,18 +76,52 @@ impl OperationDatabase {
   /// Передаёт открытую таблицу в общий реестр операционных.
   pub async fn register_table(&self, table: PhysicalTable) -> io::Result<()> {
     if !table.has_row_versions() {
-      return Err(io::Error::new(io::ErrorKind::InvalidInput, "table has no row version headers"));
+      return Err(db7_err::with_parameter(
+        db7_err::new(
+          p!(yKir5wXGgR),
+          db7_err::ErrorCode::TableHasNoRowVersionHeaders,
+          io::ErrorKind::InvalidInput,
+          "table has no row version headers",
+        ),
+        db7_err::ErrorParameter::Unsigned {
+          name: "table_id",
+          value: table.id().get().into(),
+        },
+      ));
     }
     if !Arc::ptr_eq(table.segment_cache(), &self.cache) {
-      return Err(io::Error::new(io::ErrorKind::InvalidInput, "table uses another segment cache"));
+      return Err(db7_err::with_parameter(
+        db7_err::new(
+          p!(wRx67lKcFb),
+          db7_err::ErrorCode::TableUsesAnotherSegmentCache,
+          io::ErrorKind::InvalidInput,
+          "table uses another segment cache",
+        ),
+        db7_err::ErrorParameter::Unsigned {
+          name: "table_id",
+          value: table.id().get().into(),
+        },
+      ));
     }
+    let table_id: DataLineId = table.id();
     let mut state: async_lock::MutexGuard<'_, DatabaseState> = self.state.lock().await;
-    let entry: std::collections::btree_map::Entry<'_, DataLineId, PhysicalTable> = state.tables.entry(table.id());
+    let entry: std::collections::btree_map::Entry<'_, DataLineId, PhysicalTable> = state.tables.entry(table_id);
     if let std::collections::btree_map::Entry::Vacant(entry) = entry {
       entry.insert(table);
       Ok(())
     } else {
-      Err(io::Error::new(io::ErrorKind::AlreadyExists, "table is already registered"))
+      Err(db7_err::with_parameter(
+        db7_err::new(
+          p!(OEYVml0Pum),
+          db7_err::ErrorCode::TableIsAlreadyRegistered,
+          io::ErrorKind::AlreadyExists,
+          "table is already registered",
+        ),
+        db7_err::ErrorParameter::Unsigned {
+          name: "table_id",
+          value: table_id.get().into(),
+        },
+      ))
     }
   }
 
@@ -138,13 +174,28 @@ impl OperationContextManager {
     request: impl AsyncFnOnce(&mut OperationContext) -> io::Result<T>,
   ) -> io::Result<T> {
     self.reap_abandoned().await?;
+    let database_root: std::path::PathBuf = database.database().root().to_path_buf();
     let context: OperationContextHandle = self.create(database);
     let mut operation: OperationContextGuard<'_> = context.lock().await;
     let mut cleanup: RequestCleanup<'_> = RequestCleanup {
       manager: self,
       id: Some(operation.id()),
     };
-    let result: io::Result<T> = request(&mut operation).await;
+    let result: io::Result<T> = request(&mut operation).await.map_err(|error: io::Error| {
+      db7_err::with_parameters(
+        db7_err::with_operation(p!(E4q3Pm7rYD), error, "выполнение запроса в операционной"),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "context_id",
+            value: operation.id(),
+          },
+          db7_err::ErrorParameter::Path {
+            name: "database_root",
+            value: database_root,
+          },
+        ],
+      )
+    });
     drop(operation);
     self.close(cleanup.id.expect("registered context")).await?;
     cleanup.id = None;
@@ -181,7 +232,20 @@ impl OperationContextManager {
       .contexts
       .get(&id)
       .cloned()
-      .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "unknown operation context"))?;
+      .ok_or_else(|| {
+        db7_err::with_parameter(
+          db7_err::new(
+            p!(J5fjICovKx),
+            db7_err::ErrorCode::UnknownOperationContext,
+            io::ErrorKind::NotFound,
+            "unknown operation context",
+          ),
+          db7_err::ErrorParameter::Unsigned {
+            name: "context_id",
+            value: id,
+          },
+        )
+      })?;
     context.lock().await.close().await?;
     let mut registry: MutexGuard<'_, Registry> = self.registry.lock().expect("operation context registry poisoned");
     registry.contexts.remove(&id);

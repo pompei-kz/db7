@@ -2,6 +2,8 @@
 //!
 //! Учитывает лимит памяти и обращения к сегментам, удерживает закреплённые слоты и записывает изменённые данные при сбросе или вытеснении.
 
+use db7_err::p;
+
 use std::{
   collections::HashMap,
   io,
@@ -236,13 +238,38 @@ impl SegmentCacheMirror {
         .components()
         .all(|component: Component<'_>| matches!(component, Component::Normal(_)))
     {
-      return Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "segment path must be relative to the database root",
+      return Err(db7_err::with_parameter(
+        db7_err::new(
+          p!(fXX4VElE5R),
+          db7_err::ErrorCode::SegmentPathMustBeRelativeToTheDatabaseRoot,
+          io::ErrorKind::InvalidInput,
+          "segment path must be relative to the database root",
+        ),
+        db7_err::ErrorParameter::Path {
+          name: "path",
+          value: key.path.clone(),
+        },
       ));
     }
     if size > self.segment_memory_limit_bytes {
-      return Err(io::Error::new(io::ErrorKind::InvalidInput, "segment exceeds cache capacity"));
+      return Err(db7_err::with_parameter(
+        db7_err::with_parameter(
+          db7_err::new(
+            p!(fpBYgOybvO),
+            db7_err::ErrorCode::SegmentExceedsCacheCapacity,
+            io::ErrorKind::InvalidInput,
+            "segment exceeds cache capacity",
+          ),
+          db7_err::ErrorParameter::Unsigned {
+            name: "segment_size",
+            value: size as u64,
+          },
+        ),
+        db7_err::ErrorParameter::Unsigned {
+          name: "cache_limit",
+          value: self.segment_memory_limit_bytes as u64,
+        },
+      ));
     }
 
     loop {
@@ -411,12 +438,16 @@ struct Operation {
 
 impl Operation {
   fn load(mut self, size: usize, owner: Arc<dyn StorageFile>) -> io::Result<Pin> {
+    let path: PathBuf = self.cache.database_root().join(&self.key.path);
     let file: Box<dyn StorageFile> = self
       .cache
       .file_system
-      .open(&self.cache.database_root().join(&self.key.path), FileMode::Read)?;
+      .open(&path, FileMode::Read)
+      .map_err(|error: io::Error| segment_io_error(p!(z8RX3bwsQv), error, &path, self.key.offset, size))?;
     let mut bytes: Box<[u8]> = vec![0; size].into_boxed_slice();
-    file.read_exact_at(self.key.offset, &mut bytes)?;
+    file
+      .read_exact_at(self.key.offset, &mut bytes)
+      .map_err(|error: io::Error| segment_io_error(p!(owUVUV1Yus), error, &path, self.key.offset, size))?;
     let slot: Arc<Slot> = Arc::new(Slot {
       key: self.key.clone(),
       owner: Arc::downgrade(&owner),
@@ -471,15 +502,37 @@ impl Slot {
     };
     let mut data: async_lock::RwLockWriteGuard<'_, SlotData> = self.data.write_blocking();
     if data.dirty {
+      let path: PathBuf = cache.database_root().join(&self.key.path);
       let file: Box<dyn StorageFile> = cache
         .file_system
-        .open(&cache.database_root().join(&self.key.path), FileMode::Write)?;
-      file.write_all_at(self.key.offset, &data.bytes)?;
-      file.sync_data()?;
+        .open(&path, FileMode::Write)
+        .map_err(|error: io::Error| segment_io_error(p!(cU5r2aNw8H), error, &path, self.key.offset, data.bytes.len()))?;
+      file
+        .write_all_at(self.key.offset, &data.bytes)
+        .map_err(|error: io::Error| segment_io_error(p!(OePEtk4QAl), error, &path, self.key.offset, data.bytes.len()))?;
+      file
+        .sync_data()
+        .map_err(|error: io::Error| segment_io_error(p!(RGqIpUoJ4J), error, &path, self.key.offset, data.bytes.len()))?;
       data.dirty = false;
     }
     Ok(())
   }
+}
+
+fn segment_io_error(place_id: db7_err::PlaceId, error: io::Error, path: &Path, offset: u64, size: usize) -> io::Error {
+  db7_err::with_parameters(
+    db7_err::with_path(place_id, error, path),
+    [
+      db7_err::ErrorParameter::Unsigned {
+        name: "offset",
+        value: offset,
+      },
+      db7_err::ErrorParameter::Unsigned {
+        name: "size",
+        value: size as u64,
+      },
+    ],
+  )
 }
 
 /// Дескриптор доступа к сегменту. Удерживает слот в кеше до своего освобождения.

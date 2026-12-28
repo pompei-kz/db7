@@ -255,7 +255,11 @@ async fn get__rejects_path_outside_database_root() -> io::Result<()> {
   //
   //
 
-  assert_eq!(error.map(|error: io::Error| error.kind()), Some(io::ErrorKind::InvalidInput));
+  let error: io::Error = error.unwrap();
+  assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+  let detail: &db7_err::DbError = db7_err::find_db_error(&error).unwrap();
+  assert_eq!(detail.code(), db7_err::ErrorCode::SegmentPathMustBeRelativeToTheDatabaseRoot);
+  assert!(matches!(&detail.parameters()[0], db7_err::ErrorParameter::Path { name: "path", value } if value == &outside.path));
   assert_eq!(cache.bytes_in_use(), 0);
   assert_eq!(cache.database_root(), database.root());
   Ok(())

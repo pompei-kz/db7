@@ -2,6 +2,8 @@
 //!
 //! Задаёт постоянный адрес кортежа и бинарный формат его транзакционного заголовка.
 
+use db7_err::p;
+
 use std::io;
 
 use db7_common::ByteOrder;
@@ -91,15 +93,53 @@ impl RowVersionHeader_DATA {
   }
 
   pub(crate) fn decode(bytes: &[u8], order: ByteOrder) -> io::Result<Self> {
-    let encoded: Self = bytemuck::checked::try_pod_read_unaligned(
-      bytes
-        .get(..RowVersionHeader_SIZE_BYTES)
-        .ok_or_else(|| invalid("incomplete row version header"))?,
-    )
-    .map_err(|_: bytemuck::checked::CheckedCastError| invalid("invalid row version header"))?;
+    let encoded: Self = bytemuck::checked::try_pod_read_unaligned(bytes.get(..RowVersionHeader_SIZE_BYTES).ok_or_else(|| {
+      db7_err::with_parameters(
+        invalid(
+          p!(LFL5ae4LgP),
+          db7_err::ErrorCode::IncompleteRowVersionHeader,
+          "incomplete row version header",
+        ),
+        [
+          db7_err::ErrorParameter::Unsigned {
+            name: "actual_size",
+            value: bytes.len() as u64,
+          },
+          db7_err::ErrorParameter::Unsigned {
+            name: "expected_size",
+            value: RowVersionHeader_SIZE_BYTES as u64,
+          },
+        ],
+      )
+    })?)
+    .map_err(|error: bytemuck::checked::CheckedCastError| {
+      db7_err::with_parameter(
+        db7_err::reclassify(
+          p!(TYSifsM2Sa),
+          db7_err::ErrorCode::InvalidRowVersionHeader,
+          io::ErrorKind::InvalidData,
+          "invalid row version header",
+          io::Error::new(io::ErrorKind::InvalidData, error.to_string()),
+        ),
+        db7_err::ErrorParameter::Unsigned {
+          name: "header_size",
+          value: RowVersionHeader_SIZE_BYTES as u64,
+        },
+      )
+    })?;
     let header: Self = encoded.convert_byte_order(order);
     if header.flags.reserved() != 0 {
-      return Err(invalid("invalid row version header"));
+      return Err(db7_err::with_parameter(
+        invalid(
+          p!(NLPwtat9W4),
+          db7_err::ErrorCode::InvalidRowVersionHeader,
+          "invalid row version header",
+        ),
+        db7_err::ErrorParameter::Unsigned {
+          name: "reserved_flags",
+          value: header.flags.reserved().into(),
+        },
+      ));
     }
     Ok(header)
   }
@@ -110,8 +150,8 @@ impl RowVersionHeader_DATA {
   }
 }
 
-fn invalid(message: &'static str) -> io::Error {
-  io::Error::new(io::ErrorKind::InvalidData, message)
+fn invalid(place_id: db7_err::PlaceId, code: db7_err::ErrorCode, message: &'static str) -> io::Error {
+  db7_err::new(place_id, code, io::ErrorKind::InvalidData, message)
 }
 
 #[cfg(test)]

@@ -2,6 +2,8 @@
 //!
 //! Проверяет создание и удаление отдельно, включая замороженные ссылки и исходы вложенных транзакций.
 
+use db7_err::p;
+
 use std::{cmp::Ordering, io};
 
 use db7_storage::RowVersionHeader_DATA;
@@ -31,9 +33,17 @@ pub(crate) async fn outcome(store: &TransactionStore, mut id: TransactionShortId
     }
     let Some(parent): Option<TransactionShortId> = store.parent_short(id).await? else {
       if current == TransactionState::SubCommitted {
-        return Err(io::Error::new(
-          io::ErrorKind::InvalidData,
-          "conditionally committed transaction has no parent",
+        return Err(db7_err::with_parameter(
+          db7_err::new(
+            p!(gAI7Y7M9KP),
+            db7_err::ErrorCode::ConditionallyCommittedTransactionHasNoParent,
+            io::ErrorKind::InvalidData,
+            "conditionally committed transaction has no parent",
+          ),
+          db7_err::ErrorParameter::Unsigned {
+            name: "transaction_id",
+            value: id.get().into(),
+          },
         ));
       }
       return Ok(Outcome { root: id, state });

@@ -18,6 +18,53 @@ mod support;
 
 use support::{int_pair, two_int_columns};
 
+/// Проверяет контекст операционной и имя отсутствующей точки сохранения в ошибках.
+#[tokio::test]
+async fn reports_operation_context_and_missing_savepoint_parameters() -> io::Result<()> {
+  let fs: Arc<MemoryFileSystem> = Arc::default();
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
+  let transactions: TransactionStore = TransactionStore::create(
+    cache,
+    TransactionOptions {
+      segment_size_bytes: 1024,
+      ..TransactionOptions::default()
+    },
+  )
+  .await?;
+  let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
+  let manager: OperationContextManager = OperationContextManager::default();
+  let context: OperationContextHandle = manager.create(db);
+  let mut operation: OperationContextGuard<'_> = context.lock().await;
+  let context_id: u64 = operation.id();
+  operation.begin_transaction()?;
+
+  //
+  //
+  let duplicate: io::Error = operation.begin_transaction().unwrap_err();
+  let missing: io::Error = operation.rollback_to_savepoint("missing").await.unwrap_err();
+  //
+  //
+
+  let duplicate: &db7_err::DbError = db7_err::find_db_error(&duplicate).unwrap();
+  assert_eq!(duplicate.code(), db7_err::ErrorCode::OperationContextClosedOrAlreadyHasTransaction);
+  assert!(duplicate.parameters().contains(&db7_err::ErrorParameter::Unsigned {
+    name: "context_id",
+    value: context_id
+  }));
+  assert!(duplicate.parameters().contains(&db7_err::ErrorParameter::Unsigned {
+    name: "scope_count",
+    value: 1
+  }));
+  let missing: &db7_err::DbError = db7_err::find_db_error(&missing).unwrap();
+  assert_eq!(missing.code(), db7_err::ErrorCode::UnknownSavepoint);
+  assert!(missing.parameters().contains(&db7_err::ErrorParameter::Text {
+    name: "savepoint",
+    value: "missing".into()
+  }));
+  Ok(())
+}
+
 /// Проверяет снимок, замену строки новой версией, долговечность фиксации и видимость при переоткрытии.
 #[tokio::test]
 async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
