@@ -20,12 +20,18 @@ fn open__distinguishes_missing_root_and_metadata() {
   //
   //
 
-  assert!(matches!(root_error, Some(DatabaseOpenError::RootNotFound(_))));
-  assert!(matches!(metadata_error, Some(DatabaseOpenError::MetadataNotFound(_))));
+  assert!(matches!(root_error, Some(DatabaseOpenError::RootNotFound(_, _))));
+  assert!(matches!(metadata_error, Some(DatabaseOpenError::MetadataNotFound(_, _))));
+  let root_message: String = root_error.unwrap().to_string();
+  let metadata_message: String = metadata_error.unwrap().to_string();
+  assert_eq!(&root_message[10..14], " :: ");
+  assert_eq!(&metadata_message[10..14], " :: ");
+  assert_ne!(&root_message[..10], &metadata_message[..10]);
   let fallback_error: io::Error = fallback_error.unwrap();
+  assert_eq!(fallback_error.to_string(), root_message);
   assert!(matches!(
     fallback_error.get_ref().unwrap().downcast_ref::<DatabaseOpenError>(),
-    Some(DatabaseOpenError::RootNotFound(_))
+    Some(DatabaseOpenError::RootNotFound(_, _))
   ));
 }
 

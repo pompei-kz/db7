@@ -7,6 +7,7 @@ use std::{
   path::{Path, PathBuf},
 };
 
+use db7_err::p;
 use db7_fs::FileSystem;
 
 use crate::{DatabaseFilePrefixes, DatabaseOpenError, database_meta};
@@ -42,8 +43,10 @@ impl Database {
 
   /// Открывает параметры БД из существующего файла db.meta.
   pub fn open(root: impl AsRef<Path>, file_system: &dyn FileSystem) -> Result<Self, DatabaseOpenError> {
-    let root: PathBuf = Self::absolute_root(root.as_ref(), file_system).map_err(DatabaseOpenError::root)?;
-    let prefixes: DatabaseFilePrefixes = database_meta::read(&root, file_system).map_err(DatabaseOpenError::metadata)?;
+    let root: PathBuf =
+      Self::absolute_root(root.as_ref(), file_system).map_err(|error: io::Error| DatabaseOpenError::root(p!(bReGWJ5hIi), error))?;
+    let prefixes: DatabaseFilePrefixes =
+      database_meta::read(&root, file_system).map_err(|error: io::Error| DatabaseOpenError::metadata(p!(Pq0zaLIZSo), error))?;
     Ok(Self { root, prefixes })
   }
 
@@ -53,9 +56,9 @@ impl Database {
     let root: &Path = root.as_ref();
     match Self::open(root, file_system) {
       Ok(database) => Ok(database),
-      Err(DatabaseOpenError::MetadataNotFound(_)) => Self::new(root, file_system),
-      Err(error @ DatabaseOpenError::RootNotFound(_)) => Err(error.into()),
-      Err(DatabaseOpenError::Other(error)) => Err(error),
+      Err(DatabaseOpenError::MetadataNotFound(_, _)) => Self::new(root, file_system),
+      Err(error @ DatabaseOpenError::RootNotFound(_, _)) => Err(error.into()),
+      Err(error @ DatabaseOpenError::Other(_, _)) => Err(error.into()),
     }
   }
 
