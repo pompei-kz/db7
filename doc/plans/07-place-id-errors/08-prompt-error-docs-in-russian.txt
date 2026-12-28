@@ -1,0 +1,6 @@
+```
+/// Wal metadata generation exhausted.
+  /// Возникает при обнаружении описанного нарушения в соответствующей операции.
+  WalMetadataGenerationExhausted = 4,
+```
+тут нужно всё по русски писать
