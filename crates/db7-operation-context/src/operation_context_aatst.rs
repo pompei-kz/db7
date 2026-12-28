@@ -26,10 +26,7 @@ async fn reports_operation_context_and_missing_savepoint_parameters() -> io::Res
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
   let transactions: TransactionStore = TransactionStore::create(
     cache,
-    TransactionOptions {
-      segment_size_bytes: 1024,
-      ..TransactionOptions::default()
-    },
+    TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() },
   )
   .await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
@@ -48,20 +45,23 @@ async fn reports_operation_context_and_missing_savepoint_parameters() -> io::Res
 
   let duplicate: &db7_err::DbError = db7_err::find_db_error(&duplicate).unwrap();
   assert_eq!(duplicate.code(), db7_err::ErrorCode::OperationContextClosedOrAlreadyHasTransaction);
-  assert!(duplicate.parameters().contains(&db7_err::ErrorParameter::Unsigned {
-    name: "context_id",
-    value: context_id
-  }));
-  assert!(duplicate.parameters().contains(&db7_err::ErrorParameter::Unsigned {
-    name: "scope_count",
-    value: 1
-  }));
+  assert!(
+    duplicate
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Unsigned { name: "context_id", value: context_id })
+  );
+  assert!(
+    duplicate
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Unsigned { name: "scope_count", value: 1 })
+  );
   let missing: &db7_err::DbError = db7_err::find_db_error(&missing).unwrap();
   assert_eq!(missing.code(), db7_err::ErrorCode::UnknownSavepoint);
-  assert!(missing.parameters().contains(&db7_err::ErrorParameter::Text {
-    name: "savepoint",
-    value: "missing".into()
-  }));
+  assert!(
+    missing
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Text { name: "savepoint", value: "missing".into() })
+  );
   Ok(())
 }
 
@@ -71,45 +71,25 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let root: &std::path::Path = fs.directory();
   let data_line_id: DataLineId = DataLineId::new(75);
-  let original: RowVersionRef = RowVersionRef {
-    data_line_id,
-    segment: SegmentIndex(0),
-    tuple_index: 0,
-  };
+  let original: RowVersionRef = RowVersionRef { data_line_id, segment: SegmentIndex(0), tuple_index: 0 };
 
-  let second: RowVersionRef = RowVersionRef {
-    tuple_index: 1,
-    ..original
-  };
+  let second: RowVersionRef = RowVersionRef { tuple_index: 1, ..original };
 
   // Подготовка 1. Создаём WAL, структуру таблицы и две исходные строки в файловой системе ОЗУ.
   {
     let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
     let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
-    let _wal: Wal = Wal::create_for_database(
-      WalOptions {
-        segment_size_bytes: 1024,
-        ..WalOptions::default()
-      },
-      cache.clone(),
-    )
-    .await?;
+    let _wal: Wal = Wal::create_for_database(WalOptions { segment_size_bytes: 1024, ..WalOptions::default() }, cache.clone()).await?;
 
     let mut transactions: TransactionStore = TransactionStore::create(
       cache.clone(),
-      TransactionOptions {
-        segment_size_bytes: 1024,
-        ..TransactionOptions::default()
-      },
+      TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() },
     )
     .await?;
     let mut table: PhysicalTable = PhysicalTable::create(
       root,
       data_line_id,
-      LineOptions {
-        segment_size_bytes: 1024,
-        ..LineOptions::default()
-      },
+      LineOptions { segment_size_bytes: 1024, ..LineOptions::default() },
       cache,
     )
     .await?;
@@ -228,10 +208,7 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
   let mut transactions: TransactionStore = TransactionStore::create(
     cache.clone(),
-    TransactionOptions {
-      segment_size_bytes: 1024,
-      ..TransactionOptions::default()
-    },
+    TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() },
   )
   .await?;
   let aborted: TransactionShortId = transactions.begin_short(None).await?;
@@ -242,21 +219,13 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
 
   let cursor: Box<dyn StorageFile> = fs.open(&root.join("db.meta"), FileMode::ReadWrite)?;
   let previous: db7_database::TransactionCursor = db7_database::TransactionCursor::load(cursor.as_ref())?.unwrap();
-  db7_database::TransactionCursor {
-    last: u32::MAX,
-    generation: previous.generation + 1,
-    ..previous
-  }
-  .store(cursor.as_ref())?;
+  db7_database::TransactionCursor { last: u32::MAX, generation: previous.generation + 1, ..previous }.store(cursor.as_ref())?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
   let mut table: PhysicalTable = PhysicalTable::create(
     root,
     DataLineId::new(75),
-    LineOptions {
-      segment_size_bytes: 1024,
-      ..LineOptions::default()
-    },
+    LineOptions { segment_size_bytes: 1024, ..LineOptions::default() },
     cache,
   )
   .await?;

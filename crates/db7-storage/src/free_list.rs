@@ -54,10 +54,7 @@ pub(crate) fn file_indices(file_system: &dyn FileSystem, directory: &Path, prefi
           "invalid segment file index",
           io::Error::new(io::ErrorKind::InvalidData, error),
         ),
-        db7_err::ErrorParameter::Path {
-          name: "path",
-          value: directory.join(&name),
-        },
+        db7_err::ErrorParameter::Path { name: "path", value: directory.join(&name) },
       )
     })?;
     if suffix != index.to_string() {
@@ -67,10 +64,7 @@ pub(crate) fn file_indices(file_system: &dyn FileSystem, directory: &Path, prefi
           db7_err::ErrorCode::SegmentFileIndexIsNotCanonical,
           "segment file index is not canonical",
         ),
-        db7_err::ErrorParameter::Path {
-          name: "path",
-          value: directory.join(&name),
-        },
+        db7_err::ErrorParameter::Path { name: "path", value: directory.join(&name) },
       ));
     }
     files.push(index);
@@ -89,22 +83,10 @@ pub(crate) fn file_indices(file_system: &dyn FileSystem, directory: &Path, prefi
         "gap in segment file numbering",
       ),
       [
-        db7_err::ErrorParameter::Path {
-          name: "directory",
-          value: directory.to_path_buf(),
-        },
-        db7_err::ErrorParameter::Text {
-          name: "prefix",
-          value: prefix.to_owned(),
-        },
-        db7_err::ErrorParameter::Unsigned {
-          name: "expected_index",
-          value: expected as u64,
-        },
-        db7_err::ErrorParameter::Unsigned {
-          name: "actual_index",
-          value: actual,
-        },
+        db7_err::ErrorParameter::Path { name: "directory", value: directory.to_path_buf() },
+        db7_err::ErrorParameter::Text { name: "prefix", value: prefix.to_owned() },
+        db7_err::ErrorParameter::Unsigned { name: "expected_index", value: expected as u64 },
+        db7_err::ErrorParameter::Unsigned { name: "actual_index", value: actual },
       ],
     ));
   }
@@ -148,18 +130,9 @@ pub(crate) fn scan(
         ),
         [
           db7_err::ErrorParameter::Path { name: "path", value: path },
-          db7_err::ErrorParameter::Unsigned {
-            name: "file_size",
-            value: file_size,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "segment_size",
-            value: size,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "segments_per_file",
-            value: per_file,
-          },
+          db7_err::ErrorParameter::Unsigned { name: "file_size", value: file_size },
+          db7_err::ErrorParameter::Unsigned { name: "segment_size", value: size },
+          db7_err::ErrorParameter::Unsigned { name: "segments_per_file", value: per_file },
         ],
       ));
     }
@@ -167,24 +140,15 @@ pub(crate) fn scan(
       file.read_exact_at(slot * size, &mut header_bytes).map_err(|error: io::Error| {
         db7_err::with_parameters(
           db7_err::with_path(p!(x0OebKtXjb), error, &path),
-          [db7_err::ErrorParameter::Unsigned {
-            name: "offset",
-            value: slot * size,
-          }],
+          [db7_err::ErrorParameter::Unsigned { name: "offset", value: slot * size }],
         )
       })?;
       let header: SegmentHeader_DATA = SegmentHeader_DATA::decode(&header_bytes, width).map_err(|error: io::Error| {
         db7_err::with_parameters(
           error,
           [
-            db7_err::ErrorParameter::Path {
-              name: "path",
-              value: path.clone(),
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "offset",
-              value: slot * size,
-            },
+            db7_err::ErrorParameter::Path { name: "path", value: path.clone() },
+            db7_err::ErrorParameter::Unsigned { name: "offset", value: slot * size },
           ],
         )
       })?;
@@ -194,10 +158,7 @@ pub(crate) fn scan(
       count = count.checked_add(1).ok_or_else(|| {
         db7_err::with_parameter(
           invalid(p!(iPv7lPV5yX), db7_err::ErrorCode::SegmentCountOverflow, "segment count overflow"),
-          db7_err::ErrorParameter::Unsigned {
-            name: "segment_count",
-            value: count,
-          },
+          db7_err::ErrorParameter::Unsigned { name: "segment_count", value: count },
         )
       })?;
     }
@@ -212,22 +173,13 @@ pub(crate) fn scan(
       let file: Box<dyn StorageFile> = file_system
         .open(&path, FileMode::Write)
         .map_err(|error: io::Error| db7_err::with_path(p!(JCzL2BQy2L), error, &path))?;
-      SegmentHeader_DATA {
-        state: SegmentState::Free {
-          next_free_segment: rebuilt_head,
-        },
-        tuple_count: 0,
-      }
-      .write(&mut header_bytes, width);
+      SegmentHeader_DATA { state: SegmentState::Free { next_free_segment: rebuilt_head }, tuple_count: 0 }.write(&mut header_bytes, width);
       file
         .write_all_at((index % per_file) * size, &header_bytes)
         .map_err(|error: io::Error| {
           db7_err::with_parameters(
             db7_err::with_path(p!(TLVhuLCE4A), error, &path),
-            [db7_err::ErrorParameter::Unsigned {
-              name: "offset",
-              value: (index % per_file) * size,
-            }],
+            [db7_err::ErrorParameter::Unsigned { name: "offset", value: (index % per_file) * size }],
           )
         })?;
       file

@@ -154,13 +154,7 @@ pub struct SegmentCacheMirror {
 impl SegmentCacheMirror {
   /// Создаёт зеркало с общими параметрами БД, лимитом памяти в байтах и файловой системой этой БД.
   pub fn with_database(database: Arc<Database>, segment_memory_limit_bytes: usize, file_system: Arc<dyn FileSystem>) -> Self {
-    Self {
-      segment_memory_limit_bytes,
-      file_system,
-      database,
-      index: Mutex::new(Index::default()),
-      changed: Event::new(),
-    }
+    Self { segment_memory_limit_bytes, file_system, database, index: Mutex::new(Index::default()), changed: Event::new() }
   }
 
   /// Возвращает общие параметры БД, с которыми создано зеркало.
@@ -245,10 +239,7 @@ impl SegmentCacheMirror {
           io::ErrorKind::InvalidInput,
           "segment path must be relative to the database root",
         ),
-        db7_err::ErrorParameter::Path {
-          name: "path",
-          value: key.path.clone(),
-        },
+        db7_err::ErrorParameter::Path { name: "path", value: key.path.clone() },
       ));
     }
     if size > self.segment_memory_limit_bytes {
@@ -260,15 +251,9 @@ impl SegmentCacheMirror {
             io::ErrorKind::InvalidInput,
             "segment exceeds cache capacity",
           ),
-          db7_err::ErrorParameter::Unsigned {
-            name: "segment_size",
-            value: size as u64,
-          },
+          db7_err::ErrorParameter::Unsigned { name: "segment_size", value: size as u64 },
         ),
-        db7_err::ErrorParameter::Unsigned {
-          name: "cache_limit",
-          value: self.segment_memory_limit_bytes as u64,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "cache_limit", value: self.segment_memory_limit_bytes as u64 },
       ));
     }
 
@@ -297,22 +282,10 @@ impl SegmentCacheMirror {
 
     if size <= self.segment_memory_limit_bytes - index.used {
       index.used += size;
-      index.entries.insert(
-        key.clone(),
-        Entry {
-          state: EntryState::Loading,
-          size,
-          pins: 0,
-          uses: 0,
-          last: 0,
-        },
-      );
-      return Request::Load(Operation {
-        cache: Arc::clone(self),
-        key: key.clone(),
-        original: None,
-        finished: false,
-      });
+      index
+        .entries
+        .insert(key.clone(), Entry { state: EntryState::Loading, size, pins: 0, uses: 0, last: 0 });
+      return Request::Load(Operation { cache: Arc::clone(self), key: key.clone(), original: None, finished: false });
     }
 
     let candidate: Option<SegmentKey> = index
@@ -329,12 +302,7 @@ impl SegmentCacheMirror {
       unreachable!()
     };
     drop(index);
-    Request::Evict(Operation {
-      cache: Arc::clone(self),
-      key,
-      original: Some(slot),
-      finished: false,
-    })
+    Request::Evict(Operation { cache: Arc::clone(self), key, original: Some(slot), finished: false })
   }
 
   fn pin(self: &Arc<Self>, entry: &mut Entry) -> Pin {
@@ -342,10 +310,7 @@ impl SegmentCacheMirror {
       unreachable!()
     };
     entry.pins += 1;
-    Pin {
-      cache: Arc::clone(self),
-      slot: Some(Arc::clone(slot)),
-    }
+    Pin { cache: Arc::clone(self), slot: Some(Arc::clone(slot)) }
   }
 
   /// Дожидается операций кеша для указанной линии и записывает её изменённые слоты на диск.
@@ -448,11 +413,8 @@ impl Operation {
     file
       .read_exact_at(self.key.offset, &mut bytes)
       .map_err(|error: io::Error| segment_io_error(p!(owUVUV1Yus), error, &path, self.key.offset, size))?;
-    let slot: Arc<Slot> = Arc::new(Slot {
-      key: self.key.clone(),
-      owner: Arc::downgrade(&owner),
-      data: RwLock::new(SlotData { bytes, dirty: false }),
-    });
+    let slot: Arc<Slot> =
+      Arc::new(Slot { key: self.key.clone(), owner: Arc::downgrade(&owner), data: RwLock::new(SlotData { bytes, dirty: false }) });
     let pin: Pin = {
       let mut index: MutexGuard<'_, Index> = self.cache.index();
       index.entries.get_mut(&self.key).unwrap().state = EntryState::Ready(slot);
@@ -523,14 +485,8 @@ fn segment_io_error(place_id: db7_err::PlaceId, error: io::Error, path: &Path, o
   db7_err::with_parameters(
     db7_err::with_path(place_id, error, path),
     [
-      db7_err::ErrorParameter::Unsigned {
-        name: "offset",
-        value: offset,
-      },
-      db7_err::ErrorParameter::Unsigned {
-        name: "size",
-        value: size as u64,
-      },
+      db7_err::ErrorParameter::Unsigned { name: "offset", value: offset },
+      db7_err::ErrorParameter::Unsigned { name: "size", value: size as u64 },
     ],
   )
 }

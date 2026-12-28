@@ -57,14 +57,7 @@ struct MetaRecord_DATA {
 
 impl MetaPayload_DATA {
   fn convert(self) -> Self {
-    let Self {
-      header,
-      segment_size_bytes,
-      segment_count_in_file,
-      epoch,
-      last,
-      generation,
-    }: Self = self;
+    let Self { header, segment_size_bytes, segment_count_in_file, epoch, last, generation }: Self = self;
     Self {
       header,
       segment_size_bytes: ORDER.convert_u32(segment_size_bytes),
@@ -106,28 +99,16 @@ pub(crate) fn store(file: &dyn StorageFile, meta: TransactionMeta) -> io::Result
     generation: meta.generation,
   }
   .convert();
-  let record: MetaRecord_DATA = MetaRecord_DATA {
-    payload,
-    checksum: ORDER.convert_u32(crc32(bytemuck::bytes_of(&payload))),
-  };
+  let record: MetaRecord_DATA = MetaRecord_DATA { payload, checksum: ORDER.convert_u32(crc32(bytemuck::bytes_of(&payload))) };
   file
     .write_all_at(meta.generation % 2 * SLOT_STRIDE, bytemuck::bytes_of(&record))
     .map_err(|error: io::Error| {
       db7_err::with_parameters(
         db7_err::with_place(p!(thhk7zszbT), error),
         [
-          db7_err::ErrorParameter::Unsigned {
-            name: "generation",
-            value: meta.generation,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "offset",
-            value: meta.generation % 2 * SLOT_STRIDE,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "epoch",
-            value: meta.epoch.into(),
-          },
+          db7_err::ErrorParameter::Unsigned { name: "generation", value: meta.generation },
+          db7_err::ErrorParameter::Unsigned { name: "offset", value: meta.generation % 2 * SLOT_STRIDE },
+          db7_err::ErrorParameter::Unsigned { name: "epoch", value: meta.epoch.into() },
         ],
       )
     })?;
@@ -135,14 +116,8 @@ pub(crate) fn store(file: &dyn StorageFile, meta: TransactionMeta) -> io::Result
     db7_err::with_parameters(
       db7_err::with_place(p!(geQxyCdTV5), error),
       [
-        db7_err::ErrorParameter::Unsigned {
-          name: "generation",
-          value: meta.generation,
-        },
-        db7_err::ErrorParameter::Unsigned {
-          name: "epoch",
-          value: meta.epoch.into(),
-        },
+        db7_err::ErrorParameter::Unsigned { name: "generation", value: meta.generation },
+        db7_err::ErrorParameter::Unsigned { name: "epoch", value: meta.epoch.into() },
       ],
     )
   })
@@ -163,10 +138,7 @@ pub(crate) fn load(file: &dyn StorageFile) -> io::Result<TransactionMeta> {
           io::ErrorKind::InvalidData,
           "no valid transaction metadata copy",
         ),
-        db7_err::ErrorParameter::Unsigned {
-          name: "copies_checked",
-          value: 2,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "copies_checked", value: 2 },
       )
     })
 }
@@ -178,10 +150,7 @@ fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<Transaction
       db7_err::with_place(p!(FkBy6E5oK9), error),
       [
         db7_err::ErrorParameter::Unsigned { name: "slot", value: slot },
-        db7_err::ErrorParameter::Unsigned {
-          name: "offset",
-          value: slot * SLOT_STRIDE,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "offset", value: slot * SLOT_STRIDE },
       ],
     )
   }) {
@@ -195,10 +164,8 @@ fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<Transaction
   if &data.header != HEADER || data.generation % 2 != slot || ORDER.convert_u32(record.checksum) != crc32(bytemuck::bytes_of(&raw)) {
     return Ok(None);
   }
-  let options: TransactionOptions = TransactionOptions {
-    segment_size_bytes: data.segment_size_bytes,
-    segment_count_in_file: data.segment_count_in_file,
-  };
+  let options: TransactionOptions =
+    TransactionOptions { segment_size_bytes: data.segment_size_bytes, segment_count_in_file: data.segment_count_in_file };
   if options.validate(usize::MAX).is_err() {
     return Ok(None);
   }

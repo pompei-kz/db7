@@ -53,20 +53,8 @@ struct CursorRecord_DATA {
 
 impl CursorPayload_DATA {
   fn convert(self) -> Self {
-    let Self {
-      magic,
-      generation,
-      epoch,
-      last,
-      overlapping,
-    }: Self = self;
-    Self {
-      magic,
-      generation: ORDER.convert_u64(generation),
-      epoch: ORDER.convert_u32(epoch),
-      last: ORDER.convert_u32(last),
-      overlapping,
-    }
+    let Self { magic, generation, epoch, last, overlapping }: Self = self;
+    Self { magic, generation: ORDER.convert_u64(generation), epoch: ORDER.convert_u32(epoch), last: ORDER.convert_u32(last), overlapping }
   }
 }
 
@@ -98,14 +86,8 @@ impl TransactionCursor {
         db7_err::with_parameters(
           db7_err::with_place(p!(KQuluPYCae), error),
           [
-            db7_err::ErrorParameter::Unsigned {
-              name: "slot",
-              value: index,
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "offset",
-              value: (index + 1) * STRIDE,
-            },
+            db7_err::ErrorParameter::Unsigned { name: "slot", value: index },
+            db7_err::ErrorParameter::Unsigned { name: "offset", value: (index + 1) * STRIDE },
           ],
         )
       }) {
@@ -119,12 +101,7 @@ impl TransactionCursor {
         continue;
       }
       let data: CursorPayload_DATA = raw.convert();
-      let cursor: Self = Self {
-        generation: data.generation,
-        epoch: data.epoch,
-        last: data.last,
-        overlapping: data.overlapping == 1,
-      };
+      let cursor: Self = Self { generation: data.generation, epoch: data.epoch, last: data.last, overlapping: data.overlapping == 1 };
       if cursor.generation % 2 != index
         || data.overlapping > 1
         || (cursor.overlapping && (cursor.epoch == 0 || u64::from(cursor.last) * 10 >= 3 * (1u64 << 32)))
@@ -148,34 +125,22 @@ impl TransactionCursor {
       overlapping: u8::from(self.overlapping),
     }
     .convert();
-    let record: CursorRecord_DATA = CursorRecord_DATA {
-      payload,
-      checksum: ORDER.convert_u32(crc32(bytemuck::bytes_of(&payload))),
-    };
+    let record: CursorRecord_DATA = CursorRecord_DATA { payload, checksum: ORDER.convert_u32(crc32(bytemuck::bytes_of(&payload))) };
     file
       .write_all_at((1 + self.generation % 2) * STRIDE, bytemuck::bytes_of(&record))
       .map_err(|error: io::Error| {
         db7_err::with_parameters(
           db7_err::with_place(p!(oZMMa9P0k4), error),
           [
-            db7_err::ErrorParameter::Unsigned {
-              name: "generation",
-              value: self.generation,
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "offset",
-              value: (1 + self.generation % 2) * STRIDE,
-            },
+            db7_err::ErrorParameter::Unsigned { name: "generation", value: self.generation },
+            db7_err::ErrorParameter::Unsigned { name: "offset", value: (1 + self.generation % 2) * STRIDE },
           ],
         )
       })?;
     file.sync_all().map_err(|error: io::Error| {
       db7_err::with_parameter(
         db7_err::with_place(p!(lfJ5YDUfk8), error),
-        db7_err::ErrorParameter::Unsigned {
-          name: "generation",
-          value: self.generation,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "generation", value: self.generation },
       )
     })
   }

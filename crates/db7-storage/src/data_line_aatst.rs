@@ -96,10 +96,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
     let mut table: PhysicalTable = PhysicalTable::create(
       fs.directory(),
       DataLineId::new(75),
-      LineOptions {
-        segment_size_bytes: size as u32,
-        ..options()
-      },
+      LineOptions { segment_size_bytes: size as u32, ..options() },
       cache.clone(),
     )
     .await?;
@@ -221,11 +218,7 @@ fn metadata_preserves_byte_order_codes() -> io::Result<()> {
   //
   //
   let little: [u8; super::META_PREFIX_BYTES] = meta.encode();
-  let big: [u8; super::META_PREFIX_BYTES] = super::DataLineMeta {
-    data_byte_order: db7_common::ByteOrder::BigEndian,
-    ..meta
-  }
-  .encode();
+  let big: [u8; super::META_PREFIX_BYTES] = super::DataLineMeta { data_byte_order: db7_common::ByteOrder::BigEndian, ..meta }.encode();
   let mut unknown: [u8; super::META_PREFIX_BYTES] = little;
   unknown[10] = 2;
   let error: io::Error = super::DataLineMeta::decode(unknown).unwrap_err();

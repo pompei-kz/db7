@@ -13,10 +13,7 @@ use db7_fs::{FileMode, FileSystem, MemoryFileSystem, StorageFile};
 use crate::TransactionOptions;
 
 pub(super) fn test_options() -> TransactionOptions {
-  TransactionOptions {
-    segment_size_bytes: 4,
-    segment_count_in_file: 1,
-  }
+  TransactionOptions { segment_size_bytes: 4, segment_count_in_file: 1 }
 }
 
 /// Файловая система с одноразовым отказом выделения файла или синхронизации перед публикацией.

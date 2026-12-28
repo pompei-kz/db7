@@ -48,13 +48,7 @@ struct Scope {
 
 impl OperationContext {
   pub(crate) fn new(id: OperationContextId, database: Arc<OperationDatabase>) -> Self {
-    Self {
-      id,
-      database,
-      scopes: Vec::new(),
-      rollback_only: false,
-      closed: false,
-    }
+    Self { id, database, scopes: Vec::new(), rollback_only: false, closed: false }
   }
 
   /// Возвращает идентификатор операционной в менеджере.
@@ -98,10 +92,7 @@ impl OperationContext {
     state.next_snapshot = id.checked_add(1).ok_or_else(|| {
       db7_err::with_parameter(
         db7_err::other(p!(aFJPPZs6Fm), db7_err::ErrorCode::SnapshotIdExhausted, "snapshot ID exhausted"),
-        db7_err::ErrorParameter::Unsigned {
-          name: "snapshot_id",
-          value: id,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "snapshot_id", value: id },
       )
     })?;
     let snapshot: Snapshot = Snapshot {
@@ -256,10 +247,7 @@ impl OperationContext {
     if name.is_empty() {
       return Err(self.with_context(db7_err::with_parameter(
         input(p!(Om2KNHtW6E), db7_err::ErrorCode::SavepointNameIsEmpty, "savepoint name is empty"),
-        db7_err::ErrorParameter::Text {
-          name: "savepoint",
-          value: name,
-        },
+        db7_err::ErrorParameter::Text { name: "savepoint", value: name },
       )));
     }
     self.push_scope(Some(name)).await
@@ -277,10 +265,7 @@ impl OperationContext {
       .ok_or_else(|| {
         self.with_context(db7_err::with_parameter(
           input(p!(NSqGEQbF7d), db7_err::ErrorCode::UnknownSavepoint, "unknown savepoint"),
-          db7_err::ErrorParameter::Text {
-            name: "savepoint",
-            value: name.to_owned(),
-          },
+          db7_err::ErrorParameter::Text { name: "savepoint", value: name.to_owned() },
         ))
       })?;
     self.rollback_only = true;
@@ -321,10 +306,7 @@ impl OperationContext {
           db7_err::ErrorCode::NoOpenSubtransactionAtTopOfScopeStack,
           "no open subtransaction at the top of the scope stack",
         ),
-        db7_err::ErrorParameter::Text {
-          name: "requested_state",
-          value: format!("{result:?}"),
-        },
+        db7_err::ErrorParameter::Text { name: "requested_state", value: format!("{result:?}") },
       )));
     }
     self.rollback_only = true;
@@ -375,10 +357,7 @@ impl OperationContext {
           db7_err::ErrorCode::NoUsableTransactionInOperationContext,
           "no usable transaction in operation context",
         ),
-        db7_err::ErrorParameter::Boolean {
-          name: "revoked",
-          value: state.revoked.contains(&self.id),
-        },
+        db7_err::ErrorParameter::Boolean { name: "revoked", value: state.revoked.contains(&self.id) },
       )));
     }
     Ok(())
@@ -397,18 +376,12 @@ impl OperationContext {
             db7_err::ErrorCode::SnapshotIsClosedOrBelongsToAnotherContext,
             "snapshot is closed or belongs to another context",
           ),
-          db7_err::ErrorParameter::Unsigned {
-            name: "snapshot_id",
-            value: id,
-          },
+          db7_err::ErrorParameter::Unsigned { name: "snapshot_id", value: id },
         ));
         if let Some(snapshot) = state.snapshots.get(&id) {
           error = db7_err::with_parameter(
             error,
-            db7_err::ErrorParameter::Unsigned {
-              name: "snapshot_owner_context_id",
-              value: snapshot.owner_context_id,
-            },
+            db7_err::ErrorParameter::Unsigned { name: "snapshot_owner_context_id", value: snapshot.owner_context_id },
           );
         }
         error
@@ -440,10 +413,7 @@ impl OperationContext {
               io::ErrorKind::WouldBlock,
               "row version already modified",
             ),
-            db7_err::ErrorParameter::Unsigned {
-              name: "conflicting_transaction_id",
-              value: id.get().into(),
-            },
+            db7_err::ErrorParameter::Unsigned { name: "conflicting_transaction_id", value: id.get().into() },
           ),
           snapshot.id,
           address,
@@ -455,32 +425,14 @@ impl OperationContext {
 
   fn with_context(&self, error: io::Error) -> io::Error {
     let mut parameters: Vec<db7_err::ErrorParameter> = vec![
-      db7_err::ErrorParameter::Unsigned {
-        name: "context_id",
-        value: self.id,
-      },
-      db7_err::ErrorParameter::Unsigned {
-        name: "scope_count",
-        value: self.scopes.len() as u64,
-      },
-      db7_err::ErrorParameter::Boolean {
-        name: "closed",
-        value: self.closed,
-      },
-      db7_err::ErrorParameter::Boolean {
-        name: "rollback_only",
-        value: self.rollback_only,
-      },
-      db7_err::ErrorParameter::Path {
-        name: "database_root",
-        value: self.database.database().root().to_path_buf(),
-      },
+      db7_err::ErrorParameter::Unsigned { name: "context_id", value: self.id },
+      db7_err::ErrorParameter::Unsigned { name: "scope_count", value: self.scopes.len() as u64 },
+      db7_err::ErrorParameter::Boolean { name: "closed", value: self.closed },
+      db7_err::ErrorParameter::Boolean { name: "rollback_only", value: self.rollback_only },
+      db7_err::ErrorParameter::Path { name: "database_root", value: self.database.database().root().to_path_buf() },
     ];
     if let Some(id) = self.transaction_id() {
-      parameters.push(db7_err::ErrorParameter::Unsigned {
-        name: "transaction_id",
-        value: id.get().into(),
-      });
+      parameters.push(db7_err::ErrorParameter::Unsigned { name: "transaction_id", value: id.get().into() });
     }
     db7_err::with_parameters(error, parameters)
   }
@@ -489,22 +441,10 @@ impl OperationContext {
     self.with_context(db7_err::with_parameters(
       error,
       [
-        db7_err::ErrorParameter::Unsigned {
-          name: "snapshot_id",
-          value: snapshot,
-        },
-        db7_err::ErrorParameter::Unsigned {
-          name: "table_id",
-          value: address.data_line_id.get().into(),
-        },
-        db7_err::ErrorParameter::Unsigned {
-          name: "segment_index",
-          value: address.segment.0,
-        },
-        db7_err::ErrorParameter::Unsigned {
-          name: "tuple_index",
-          value: address.tuple_index as u64,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "snapshot_id", value: snapshot },
+        db7_err::ErrorParameter::Unsigned { name: "table_id", value: address.data_line_id.get().into() },
+        db7_err::ErrorParameter::Unsigned { name: "segment_index", value: address.segment.0 },
+        db7_err::ErrorParameter::Unsigned { name: "tuple_index", value: address.tuple_index as u64 },
       ],
     ))
   }
@@ -523,10 +463,7 @@ fn table(state: &DatabaseState, id: DataLineId) -> io::Result<&PhysicalTable> {
   state.tables.get(&id).ok_or_else(|| {
     db7_err::with_parameter(
       input(p!(OUWC8owRGO), db7_err::ErrorCode::UnknownTable, "unknown table"),
-      db7_err::ErrorParameter::Unsigned {
-        name: "table_id",
-        value: id.get().into(),
-      },
+      db7_err::ErrorParameter::Unsigned { name: "table_id", value: id.get().into() },
     )
   })
 }
@@ -535,10 +472,7 @@ fn table_mut(state: &mut DatabaseState, id: DataLineId) -> io::Result<&mut Physi
   state.tables.get_mut(&id).ok_or_else(|| {
     db7_err::with_parameter(
       input(p!(OXAwGHsLEJ), db7_err::ErrorCode::UnknownTable, "unknown table"),
-      db7_err::ErrorParameter::Unsigned {
-        name: "table_id",
-        value: id.get().into(),
-      },
+      db7_err::ErrorParameter::Unsigned { name: "table_id", value: id.get().into() },
     )
   })
 }

@@ -89,12 +89,7 @@ impl TransactionStore {
   /// Создаёт пустое хранилище в корне БД, используя её настроенный префикс.
   pub async fn create(cache: Arc<SegmentCacheMirror>, options: TransactionOptions) -> io::Result<Self> {
     options.validate(cache.segment_memory_limit_bytes())?;
-    let meta: TransactionMeta = TransactionMeta {
-      options,
-      epoch: 0,
-      last: None,
-      generation: 0,
-    };
+    let meta: TransactionMeta = TransactionMeta { options, epoch: 0, last: None, generation: 0 };
     Self::acquire(cache, Some(meta)).await
   }
 
@@ -128,10 +123,7 @@ impl TransactionStore {
                   io::ErrorKind::AlreadyExists,
                   "transaction segment files already exist",
                 ),
-                db7_err::ErrorParameter::Path {
-                  name: "path",
-                  value: root.join(&name),
-                },
+                db7_err::ErrorParameter::Path { name: "path", value: root.join(&name) },
               ));
             }
           }
@@ -149,26 +141,14 @@ impl TransactionStore {
           .map_err(|error: io::Error| db7_err::with_path(p!(Rmid1MZEj2), error, &path))?;
         let mut meta: TransactionMeta = if let Some(meta) = create {
           transaction_meta::store(lease.as_ref(), meta).map_err(|error: io::Error| {
-            db7_err::with_parameter(
-              error,
-              db7_err::ErrorParameter::Path {
-                name: "path",
-                value: path.clone(),
-              },
-            )
+            db7_err::with_parameter(error, db7_err::ErrorParameter::Path { name: "path", value: path.clone() })
           })?;
           fs.sync_directory(&root)
             .map_err(|error: io::Error| db7_err::with_path(p!(FWj7jXmfmv), error, &root))?;
           meta
         } else {
           transaction_meta::load(lease.as_ref()).map_err(|error: io::Error| {
-            db7_err::with_parameter(
-              error,
-              db7_err::ErrorParameter::Path {
-                name: "path",
-                value: path.clone(),
-              },
-            )
+            db7_err::with_parameter(error, db7_err::ErrorParameter::Path { name: "path", value: path.clone() })
           })?
         };
         let cursor_path: PathBuf = root.join("db.meta");
@@ -180,10 +160,7 @@ impl TransactionStore {
           Err(error) if error.kind() == io::ErrorKind::NotFound => {
             Database::create(
               &root,
-              db7_database::DatabaseFilePrefixes {
-                transaction_prefix: prefix.clone(),
-                ..db7_database::DatabaseFilePrefixes::default()
-              },
+              db7_database::DatabaseFilePrefixes { transaction_prefix: prefix.clone(), ..db7_database::DatabaseFilePrefixes::default() },
               fs.as_ref(),
             )?;
             fs.open(&cursor_path, FileMode::ReadWrite)
@@ -195,13 +172,7 @@ impl TransactionStore {
           .try_lock()
           .map_err(|error: io::Error| db7_err::with_path(p!(mdopyTJXzQ), error, &cursor_path))?;
         let cursor: TransactionCursor = match TransactionCursor::load(cursor_file.as_ref()).map_err(|error: io::Error| {
-          db7_err::with_parameter(
-            error,
-            db7_err::ErrorParameter::Path {
-              name: "path",
-              value: cursor_path.clone(),
-            },
-          )
+          db7_err::with_parameter(error, db7_err::ErrorParameter::Path { name: "path", value: cursor_path.clone() })
         })? {
           Some(cursor) if create.is_none() => cursor,
           Some(_) => {
@@ -211,10 +182,7 @@ impl TransactionStore {
                 db7_err::ErrorCode::TransactionCursorAlreadyExists,
                 "transaction cursor already exists",
               ),
-              db7_err::ErrorParameter::Path {
-                name: "path",
-                value: cursor_path.clone(),
-              },
+              db7_err::ErrorParameter::Path { name: "path", value: cursor_path.clone() },
             ));
           }
           None
@@ -230,13 +198,7 @@ impl TransactionStore {
               generation: 0,
             };
             cursor.store(cursor_file.as_ref()).map_err(|error: io::Error| {
-              db7_err::with_parameter(
-                error,
-                db7_err::ErrorParameter::Path {
-                  name: "path",
-                  value: cursor_path.clone(),
-                },
-              )
+              db7_err::with_parameter(error, db7_err::ErrorParameter::Path { name: "path", value: cursor_path.clone() })
             })?;
             cursor
           }
@@ -247,10 +209,7 @@ impl TransactionStore {
                 db7_err::ErrorCode::NoValidTransactionCursorInDatabaseMetadata,
                 "no valid transaction cursor in database metadata",
               ),
-              db7_err::ErrorParameter::Path {
-                name: "path",
-                value: cursor_path.clone(),
-              },
+              db7_err::ErrorParameter::Path { name: "path", value: cursor_path.clone() },
             ));
           }
         };
@@ -262,15 +221,7 @@ impl TransactionStore {
       .await?;
     meta.options.validate(cache.segment_memory_limit_bytes())?;
     let line: u64 = cache.register_line();
-    Ok(Self {
-      cache,
-      line,
-      lease: Arc::from(lease),
-      cursor_file: Arc::from(cursor_file),
-      overlapping,
-      meta,
-      interrupted: false,
-    })
+    Ok(Self { cache, line, lease: Arc::from(lease), cursor_file: Arc::from(cursor_file), overlapping, meta, interrupted: false })
   }
 
   /// Возвращает общее зеркало открытого хранилища.
@@ -363,10 +314,7 @@ impl TransactionStore {
           db7_err::ErrorCode::PreviousEpochMustBeRetiredBeforeIssuingMiddleZoneIds,
           "previous epoch must be retired before issuing middle-zone IDs",
         ),
-        db7_err::ErrorParameter::Unsigned {
-          name: "transaction_id",
-          value: short_id.get().into(),
-        },
+        db7_err::ErrorParameter::Unsigned { name: "transaction_id", value: short_id.get().into() },
       )));
     }
     let parent_value: u32 = parent.map_or(0, |parent: TransactionFullId| parent.short_id.get());
@@ -401,10 +349,7 @@ impl TransactionStore {
     self.publish(self.meta.epoch, Some(short_id)).await?;
     self.interrupted = false;
 
-    Ok(TransactionFullId {
-      epoch: self.meta.epoch,
-      short_id,
-    })
+    Ok(TransactionFullId { epoch: self.meta.epoch, short_id })
   }
 
   /// Возвращает состояние ранее выданной транзакции текущей эпохи.
@@ -440,14 +385,8 @@ impl TransactionStore {
           "invalid parent transaction ID",
         ),
         [
-          db7_err::ErrorParameter::Unsigned {
-            name: "parent_id",
-            value: value.into(),
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "transaction_id",
-            value: id.short_id.get().into(),
-          },
+          db7_err::ErrorParameter::Unsigned { name: "parent_id", value: value.into() },
+          db7_err::ErrorParameter::Unsigned { name: "transaction_id", value: id.short_id.get().into() },
         ],
       )
     })
@@ -477,22 +416,10 @@ impl TransactionStore {
           "invalid transaction state transition",
         ),
         [
-          db7_err::ErrorParameter::Unsigned {
-            name: "transaction_id",
-            value: id.short_id.get().into(),
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "transaction_epoch",
-            value: id.epoch.into(),
-          },
-          db7_err::ErrorParameter::Text {
-            name: "current_state",
-            value: format!("{current:?}"),
-          },
-          db7_err::ErrorParameter::Text {
-            name: "target_state",
-            value: format!("{target:?}"),
-          },
+          db7_err::ErrorParameter::Unsigned { name: "transaction_id", value: id.short_id.get().into() },
+          db7_err::ErrorParameter::Unsigned { name: "transaction_epoch", value: id.epoch.into() },
+          db7_err::ErrorParameter::Text { name: "current_state", value: format!("{current:?}") },
+          db7_err::ErrorParameter::Text { name: "target_state", value: format!("{target:?}") },
         ],
       )));
     }
@@ -551,10 +478,7 @@ impl TransactionStore {
           db7_err::ErrorCode::TransactionRolloverIsBlocked,
           "transaction rollover is blocked",
         ),
-        db7_err::ErrorParameter::Boolean {
-          name: "confirmed",
-          value: confirmed,
-        },
+        db7_err::ErrorParameter::Boolean { name: "confirmed", value: confirmed },
       )));
     }
     let epoch: u32 = self.meta.epoch.checked_add(1).ok_or_else(|| {
@@ -580,10 +504,7 @@ impl TransactionStore {
           db7_err::ErrorCode::PreviousEpochIsStillInUse,
           "previous epoch is still in use",
         ),
-        db7_err::ErrorParameter::Boolean {
-          name: "confirmed",
-          value: confirmed,
-        },
+        db7_err::ErrorParameter::Boolean { name: "confirmed", value: confirmed },
       )));
     }
     self.interrupted = true;
@@ -605,28 +526,13 @@ impl TransactionStore {
 
   fn with_store_context(&self, error: io::Error) -> io::Error {
     let mut parameters: Vec<db7_err::ErrorParameter> = vec![
-      db7_err::ErrorParameter::Path {
-        name: "database_root",
-        value: self.cache.database_root().to_path_buf(),
-      },
-      db7_err::ErrorParameter::Text {
-        name: "transaction_prefix",
-        value: self.cache.database().file_prefixes().transaction_prefix.clone(),
-      },
-      db7_err::ErrorParameter::Unsigned {
-        name: "current_epoch",
-        value: self.meta.epoch.into(),
-      },
-      db7_err::ErrorParameter::Boolean {
-        name: "overlapping",
-        value: self.overlapping,
-      },
+      db7_err::ErrorParameter::Path { name: "database_root", value: self.cache.database_root().to_path_buf() },
+      db7_err::ErrorParameter::Text { name: "transaction_prefix", value: self.cache.database().file_prefixes().transaction_prefix.clone() },
+      db7_err::ErrorParameter::Unsigned { name: "current_epoch", value: self.meta.epoch.into() },
+      db7_err::ErrorParameter::Boolean { name: "overlapping", value: self.overlapping },
     ];
     if let Some(last) = self.meta.last {
-      parameters.push(db7_err::ErrorParameter::Unsigned {
-        name: "last_transaction_id",
-        value: last.get().into(),
-      });
+      parameters.push(db7_err::ErrorParameter::Unsigned { name: "last_transaction_id", value: last.get().into() });
     }
     db7_err::with_parameters(error, parameters)
   }
@@ -645,18 +551,9 @@ impl TransactionStore {
           "transaction ID is not issued in the current epoch",
         ),
         [
-          db7_err::ErrorParameter::Unsigned {
-            name: "transaction_id",
-            value: id.short_id.get().into(),
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "epoch",
-            value: id.epoch.into(),
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "current_epoch",
-            value: self.meta.epoch.into(),
-          },
+          db7_err::ErrorParameter::Unsigned { name: "transaction_id", value: id.short_id.get().into() },
+          db7_err::ErrorParameter::Unsigned { name: "epoch", value: id.epoch.into() },
+          db7_err::ErrorParameter::Unsigned { name: "current_epoch", value: self.meta.epoch.into() },
         ],
       )));
     }
@@ -677,40 +574,18 @@ impl TransactionStore {
           "transaction segment offset overflow",
         ),
         [
-          db7_err::ErrorParameter::Text {
-            name: "segment_set",
-            value: set.to_owned(),
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "byte_index",
-            value: byte_index,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "segment_index",
-            value: segment,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "file_index",
-            value: file,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "offset",
-            value: offset,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "segment_size",
-            value: size,
-          },
+          db7_err::ErrorParameter::Text { name: "segment_set", value: set.to_owned() },
+          db7_err::ErrorParameter::Unsigned { name: "byte_index", value: byte_index },
+          db7_err::ErrorParameter::Unsigned { name: "segment_index", value: segment },
+          db7_err::ErrorParameter::Unsigned { name: "file_index", value: file },
+          db7_err::ErrorParameter::Unsigned { name: "offset", value: offset },
+          db7_err::ErrorParameter::Unsigned { name: "segment_size", value: size },
         ],
       ))
     })?;
     let prefix: &str = &self.cache.database().file_prefixes().transaction_prefix;
     Ok((
-      SegmentKey {
-        line: self.line,
-        path: PathBuf::from(format!("{prefix}.{set}.{file}")),
-        offset,
-      },
+      SegmentKey { line: self.line, path: PathBuf::from(format!("{prefix}.{set}.{file}")), offset },
       (byte_index % size) as usize,
     ))
   }
@@ -759,18 +634,9 @@ impl TransactionStore {
             "missing earlier transaction segments in file",
           ),
           [
-            db7_err::ErrorParameter::Path {
-              name: "path",
-              value: path.clone(),
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "actual_size",
-              value: length,
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "required_size",
-              value: required_length,
-            },
+            db7_err::ErrorParameter::Path { name: "path", value: path.clone() },
+            db7_err::ErrorParameter::Unsigned { name: "actual_size", value: length },
+            db7_err::ErrorParameter::Unsigned { name: "required_size", value: required_length },
           ],
         ));
       }
@@ -778,10 +644,7 @@ impl TransactionStore {
         file.set_len(end).map_err(|error: io::Error| {
           db7_err::with_parameter(
             db7_err::with_path(p!(zcmv1wjw5f), error, &path),
-            db7_err::ErrorParameter::Unsigned {
-              name: "length",
-              value: end,
-            },
+            db7_err::ErrorParameter::Unsigned { name: "length", value: end },
           )
         })?;
         file
@@ -816,32 +679,18 @@ impl TransactionStore {
           db7_err::ErrorCode::TransactionMetadataGenerationExhausted,
           "transaction metadata generation exhausted",
         ),
-        db7_err::ErrorParameter::Unsigned {
-          name: "generation",
-          value: self.meta.generation,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "generation", value: self.meta.generation },
       )
     })?;
-    let cursor: TransactionCursor = TransactionCursor {
-      epoch,
-      last: last.map_or(0, TransactionShortId::get),
-      overlapping,
-      generation,
-    };
+    let cursor: TransactionCursor = TransactionCursor { epoch, last: last.map_or(0, TransactionShortId::get), overlapping, generation };
     let file: Arc<dyn StorageFile> = self.cursor_file.clone();
     let lease: Arc<dyn StorageFile> = self.lease.clone();
     let cursor_path: PathBuf = self.cache.database_root().join("db.meta");
     blocking::unblock(move || {
       let _lease: Arc<dyn StorageFile> = lease;
-      cursor.store(file.as_ref()).map_err(|error: io::Error| {
-        db7_err::with_parameter(
-          error,
-          db7_err::ErrorParameter::Path {
-            name: "path",
-            value: cursor_path,
-          },
-        )
-      })
+      cursor
+        .store(file.as_ref())
+        .map_err(|error: io::Error| db7_err::with_parameter(error, db7_err::ErrorParameter::Path { name: "path", value: cursor_path }))
     })
     .await?;
     self.meta.epoch = epoch;

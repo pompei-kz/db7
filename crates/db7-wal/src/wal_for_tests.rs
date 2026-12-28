@@ -13,11 +13,7 @@ use db7_fs::{FileMode, FileSystem, MemoryFileSystem, StorageFile};
 use crate::WalOptions;
 
 pub(super) fn options(order: ByteOrder) -> WalOptions {
-  WalOptions {
-    byte_order: order,
-    segment_size_bytes: 16,
-    segment_count_on_file: 1,
-  }
+  WalOptions { byte_order: order, segment_size_bytes: 16, segment_count_on_file: 1 }
 }
 
 /// Файловая система для отказа при синхронизации каталога между записью сегментов и публикацией метаданных WAL.

@@ -45,27 +45,9 @@ async fn crosses_file_boundaries_and_preserves_record_order() -> io::Result<()> 
     //
 
     assert_eq!(start, WalRecordRef_DATA::default());
-    assert_eq!(
-      crossing,
-      WalRecordRef_DATA {
-        segment_index: 0,
-        offset_in_segment: 14
-      }
-    );
-    assert_eq!(
-      third_ref,
-      WalRecordRef_DATA {
-        segment_index: 1,
-        offset_in_segment: 8
-      }
-    );
-    assert_eq!(
-      end,
-      WalRecordRef_DATA {
-        segment_index: 1,
-        offset_in_segment: 14
-      }
-    );
+    assert_eq!(crossing, WalRecordRef_DATA { segment_index: 0, offset_in_segment: 14 });
+    assert_eq!(third_ref, WalRecordRef_DATA { segment_index: 1, offset_in_segment: 8 });
+    assert_eq!(end, WalRecordRef_DATA { segment_index: 1, offset_in_segment: 14 });
     assert_eq!(replayed, [(start, first), (crossing, second), (third_ref, third)]);
 
     let file0: Vec<u8> = fs.read(fs.directory().join("WL.0"))?;
@@ -108,13 +90,7 @@ async fn open__ignores_unconfirmed_tail_and_reuses_its_address() -> io::Result<(
   //
   //
 
-  assert_eq!(
-    original_end,
-    WalRecordRef_DATA {
-      segment_index: 1,
-      offset_in_segment: 0
-    }
-  );
+  assert_eq!(original_end, WalRecordRef_DATA { segment_index: 1, offset_in_segment: 0 });
   assert_eq!(old_tail, None);
   assert_eq!(replacement_ref, original_end);
   assert_eq!(read, Some((replacement, end)));
@@ -163,14 +139,16 @@ async fn checkpoint__publishes_redo_only_after_successful_flush() -> io::Result<
     db7_err::ErrorCode::ExternalIo.number()
   )));
   let detail: &db7_err::DbError = db7_err::find_db_error(&error).unwrap();
-  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Text {
-    name: "operation",
-    value: "сброс метаданных БД".into()
-  }));
-  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Path {
-    name: "database_root",
-    value: fs.directory().to_path_buf()
-  }));
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Text { name: "operation", value: "сброс метаданных БД".into() })
+  );
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Path { name: "database_root", value: fs.directory().to_path_buf() })
+  );
   assert_eq!(redo_after_failure, WalRecordRef_DATA::default());
 
   assert_eq!(reopened.metadata().redo, end);
@@ -205,18 +183,21 @@ async fn read_next__rejects_truncated_confirmed_record() -> io::Result<()> {
   assert_eq!(error.kind(), io::ErrorKind::InvalidData);
   let detail: &db7_err::DbError = db7_err::find_db_error(&error).unwrap();
   assert_eq!(detail.code(), db7_err::ErrorCode::IncompleteWalRecordInConfirmedRange);
-  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Unsigned {
-    name: "segment_index",
-    value: start.segment_index
-  }));
-  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Unsigned {
-    name: "record_offset",
-    value: start.offset_in_segment.into()
-  }));
-  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Unsigned {
-    name: "payload_size",
-    value: 10
-  }));
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Unsigned { name: "segment_index", value: start.segment_index })
+  );
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Unsigned { name: "record_offset", value: start.offset_in_segment.into() })
+  );
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Unsigned { name: "payload_size", value: 10 })
+  );
   Ok(())
 }
 
@@ -264,11 +245,7 @@ async fn checkpoint__flushes_non_wal_slots_before_advancing_redo() -> io::Result
   let confirmed: WalRecordRef_DATA = wal.sync().await?;
 
   let path: PathBuf = fs.directory().join("data.0");
-  let key: SegmentKey = SegmentKey {
-    line: cache.register_line(),
-    path: PathBuf::from("data.0"),
-    offset: 0,
-  };
+  let key: SegmentKey = SegmentKey { line: cache.register_line(), path: PathBuf::from("data.0"), offset: 0 };
   fs.write(&path, [0; 16])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
   let pin: Pin = cache.get(&key, 16, &owner).await?;
@@ -305,10 +282,8 @@ async fn checkpoint__flushes_non_wal_slots_before_advancing_redo() -> io::Result
 #[tokio::test]
 async fn uses_database_prefix_for_wal_files() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let prefixes: db7_database::DatabaseFilePrefixes = db7_database::DatabaseFilePrefixes {
-    transaction_prefix: "tr".into(),
-    wal_prefix: "журнал".into(),
-  };
+  let prefixes: db7_database::DatabaseFilePrefixes =
+    db7_database::DatabaseFilePrefixes { transaction_prefix: "tr".into(), wal_prefix: "журнал".into() };
   db7_database::Database::create(fs.directory(), prefixes, fs.as_ref())?;
 
   //

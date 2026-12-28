@@ -12,10 +12,7 @@ use super::*;
 #[test]
 fn stores_default_and_custom_prefixes() -> io::Result<()> {
   let fs: MemoryFileSystem = MemoryFileSystem::default();
-  let custom: DatabaseFilePrefixes = DatabaseFilePrefixes {
-    transaction_prefix: "сделки".into(),
-    wal_prefix: "журнал".into(),
-  };
+  let custom: DatabaseFilePrefixes = DatabaseFilePrefixes { transaction_prefix: "сделки".into(), wal_prefix: "журнал".into() };
 
   //
   //
@@ -41,23 +38,14 @@ fn stores_default_and_custom_prefixes() -> io::Result<()> {
 #[test]
 fn rejects_oversize_and_colliding_prefixes() {
   let fs: MemoryFileSystem = MemoryFileSystem::default();
-  let collision: DatabaseFilePrefixes = DatabaseFilePrefixes {
-    transaction_prefix: "журнал".into(),
-    wal_prefix: "ЖУРНАЛ".into(),
-  };
+  let collision: DatabaseFilePrefixes =
+    DatabaseFilePrefixes { transaction_prefix: "журнал".into(), wal_prefix: "ЖУРНАЛ".into() };
 
   //
   //
-  let max: io::Result<()> = DatabaseFilePrefixes {
-    transaction_prefix: "аааааааz".into(),
-    ..DatabaseFilePrefixes::default()
-  }
-  .validate();
-  let too_long: io::Result<()> = DatabaseFilePrefixes {
-    transaction_prefix: "аааааааа".into(),
-    ..DatabaseFilePrefixes::default()
-  }
-  .validate();
+  let max: io::Result<()> = DatabaseFilePrefixes { transaction_prefix: "аааааааz".into(), ..DatabaseFilePrefixes::default() }.validate();
+  let too_long: io::Result<()> =
+    DatabaseFilePrefixes { transaction_prefix: "аааааааа".into(), ..DatabaseFilePrefixes::default() }.validate();
   let separator: io::Result<()> = validate_file_prefix("tr/other");
   let conflicting: io::Result<Database> = Database::create(fs.directory(), collision, &fs);
   //
@@ -131,10 +119,11 @@ fn open__reports_invalid_stored_prefix_and_path() -> io::Result<()> {
       .parameters()
       .contains(&db7_err::ErrorParameter::Path { name: "path", value: path })
   );
-  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Text {
-    name: "prefix",
-    value: "bad/name".into()
-  }));
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Text { name: "prefix", value: "bad/name".into() })
+  );
   assert!(std::error::Error::source(detail).is_some());
   Ok(())
 }

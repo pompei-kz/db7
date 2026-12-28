@@ -157,10 +157,7 @@ impl StorageFile for MemoryFile {
     if !self.writable {
       return Err(db7_err::with_parameter(
         db7_err::with_path(p!(cba91nbHiX), io::ErrorKind::PermissionDenied.into(), &self.path),
-        db7_err::ErrorParameter::Unsigned {
-          name: "length",
-          value: len,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "length", value: len },
       ));
     }
     let len: usize = usize::try_from(len).map_err(|error: std::num::TryFromIntError| {
@@ -172,14 +169,8 @@ impl StorageFile for MemoryFile {
           error,
         ),
         [
-          db7_err::ErrorParameter::Path {
-            name: "path",
-            value: self.path.clone(),
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "length",
-            value: len,
-          },
+          db7_err::ErrorParameter::Path { name: "path", value: self.path.clone() },
+          db7_err::ErrorParameter::Unsigned { name: "length", value: len },
         ],
       )
     })?;
@@ -209,18 +200,9 @@ impl StorageFile for MemoryFile {
           error,
         ),
         [
-          db7_err::ErrorParameter::Path {
-            name: "path",
-            value: self.path.clone(),
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "offset",
-            value: offset,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "size",
-            value: bytes.len() as u64,
-          },
+          db7_err::ErrorParameter::Path { name: "path", value: self.path.clone() },
+          db7_err::ErrorParameter::Unsigned { name: "offset", value: offset },
+          db7_err::ErrorParameter::Unsigned { name: "size", value: bytes.len() as u64 },
         ],
       )
     })?;
@@ -268,18 +250,9 @@ impl StorageFile for MemoryFile {
           error,
         ),
         [
-          db7_err::ErrorParameter::Path {
-            name: "path",
-            value: self.path.clone(),
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "offset",
-            value: offset,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "size",
-            value: bytes.len() as u64,
-          },
+          db7_err::ErrorParameter::Path { name: "path", value: self.path.clone() },
+          db7_err::ErrorParameter::Unsigned { name: "offset", value: offset },
+          db7_err::ErrorParameter::Unsigned { name: "size", value: bytes.len() as u64 },
         ],
       )
     })?;
@@ -326,14 +299,8 @@ fn memory_io_error(place_id: db7_err::PlaceId, error: io::Error, path: &Path, of
   db7_err::with_parameters(
     db7_err::with_path(place_id, error, path),
     [
-      db7_err::ErrorParameter::Unsigned {
-        name: "offset",
-        value: offset,
-      },
-      db7_err::ErrorParameter::Unsigned {
-        name: "size",
-        value: size as u64,
-      },
+      db7_err::ErrorParameter::Unsigned { name: "offset", value: offset },
+      db7_err::ErrorParameter::Unsigned { name: "size", value: size as u64 },
     ],
   )
 }

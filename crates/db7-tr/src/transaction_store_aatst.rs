@@ -18,18 +18,12 @@ use support::{FailingFileSystem, test_options};
 #[tokio::test]
 async fn packs_states_and_parents_and_reopens_without_reusing_ids() -> io::Result<()> {
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let prefixes: DatabaseFilePrefixes = DatabaseFilePrefixes {
-    transaction_prefix: "сделки".into(),
-    wal_prefix: "WL".into(),
-  };
+  let prefixes: DatabaseFilePrefixes = DatabaseFilePrefixes { transaction_prefix: "сделки".into(), wal_prefix: "WL".into() };
   Database::create(fs.directory(), prefixes, fs.as_ref())?;
   let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 4, fs.clone()));
   let mut store: TransactionStore = TransactionStore::create(cache.clone(), test_options()).await?;
-  let unissued: TransactionFullId = TransactionFullId {
-    epoch: 0,
-    short_id: TransactionShortId::new(1).unwrap(),
-  };
+  let unissued: TransactionFullId = TransactionFullId { epoch: 0, short_id: TransactionShortId::new(1).unwrap() };
 
   //
   //
@@ -63,22 +57,25 @@ async fn packs_states_and_parents_and_reopens_without_reusing_ids() -> io::Resul
     unissued_detail.code(),
     db7_err::ErrorCode::TransactionIdIsNotIssuedInTheCurrentEpoch
   );
-  assert!(unissued_detail.parameters().contains(&db7_err::ErrorParameter::Unsigned {
-    name: "transaction_id",
-    value: 1
-  }));
+  assert!(
+    unissued_detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Unsigned { name: "transaction_id", value: 1 })
+  );
   assert!(invalid_parent.is_err());
   let forbidden_error: io::Error = forbidden.unwrap_err();
   let forbidden_detail: &db7_err::DbError = db7_err::find_db_error(&forbidden_error).unwrap();
   assert_eq!(forbidden_detail.code(), db7_err::ErrorCode::InvalidTransactionStateTransition);
-  assert!(forbidden_detail.parameters().contains(&db7_err::ErrorParameter::Text {
-    name: "current_state",
-    value: "Committed".into()
-  }));
-  assert!(forbidden_detail.parameters().contains(&db7_err::ErrorParameter::Text {
-    name: "target_state",
-    value: "Aborted".into()
-  }));
+  assert!(
+    forbidden_detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Text { name: "current_state", value: "Committed".into() })
+  );
+  assert!(
+    forbidden_detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Text { name: "target_state", value: "Aborted".into() })
+  );
   assert!(no_parent.is_err());
   assert!(duplicate.is_err());
   assert_eq!(parent, unissued);
@@ -135,13 +132,7 @@ async fn requires_reuse_barrier_and_preserves_epoch_after_reopen() -> io::Result
   assert!(overflow.is_err());
 
   assert_eq!(epoch, 1);
-  assert_eq!(
-    reused,
-    TransactionFullId {
-      epoch,
-      short_id: old.short_id
-    }
-  );
+  assert_eq!(reused, TransactionFullId { epoch, short_id: old.short_id });
   assert!(outdated.is_err());
   assert_eq!(current, TransactionState::InProgress);
   assert_eq!(fs.read(fs.directory().join("tr.parent.4294967295"))?, [0; 4]);
@@ -160,10 +151,7 @@ async fn begin__restores_last_confirmed_boundary_after_io_failure() -> io::Resul
     let mut store: TransactionStore = TransactionStore::create(cache.clone(), test_options()).await?;
     let confirmed: TransactionFullId = store.begin(None).await?;
     store.set_state(confirmed, TransactionState::Committed).await?;
-    let pending: TransactionFullId = TransactionFullId {
-      epoch: 0,
-      short_id: TransactionShortId::new(2).unwrap(),
-    };
+    let pending: TransactionFullId = TransactionFullId { epoch: 0, short_id: TransactionShortId::new(2).unwrap() };
     fs.fault.store(fault, Ordering::SeqCst);
 
     //

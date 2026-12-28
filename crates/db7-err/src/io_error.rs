@@ -60,10 +60,7 @@ pub fn with_parameters(error: io::Error, parameters: impl IntoIterator<Item = Er
 pub fn with_path(place_id: PlaceId, error: io::Error, path: &Path) -> io::Error {
   with_parameter(
     with_place(place_id, error),
-    ErrorParameter::Path {
-      name: "path",
-      value: path.to_path_buf(),
-    },
+    ErrorParameter::Path { name: "path", value: path.to_path_buf() },
   )
 }
 
@@ -71,10 +68,7 @@ pub fn with_path(place_id: PlaceId, error: io::Error, path: &Path) -> io::Error 
 pub fn with_operation(place_id: PlaceId, error: io::Error, operation: &str) -> io::Error {
   with_parameter(
     with_place(place_id, error),
-    ErrorParameter::Text {
-      name: "operation",
-      value: operation.to_owned(),
-    },
+    ErrorParameter::Text { name: "operation", value: operation.to_owned() },
   )
 }
 

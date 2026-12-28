@@ -27,10 +27,7 @@ impl Database {
   /// Создаёт параметры БД для каталога `root`, разрешая его путь через указанную файловую систему.
   /// Использует стандартные префиксы. Для чтения сохранённых префиксов вызовите [`Self::open`].
   pub fn new(root: impl AsRef<Path>, file_system: &dyn FileSystem) -> io::Result<Self> {
-    Ok(Self {
-      root: Self::absolute_root(root.as_ref(), file_system)?,
-      prefixes: DatabaseFilePrefixes::default(),
-    })
+    Ok(Self { root: Self::absolute_root(root.as_ref(), file_system)?, prefixes: DatabaseFilePrefixes::default() })
   }
 
   /// Сохраняет префиксы в новом файле db.meta и возвращает параметры БД.
@@ -78,14 +75,8 @@ impl Database {
           p!(l1WCLVO8pA),
           "database root must be absolute",
           vec![
-            db7_err::ErrorParameter::Path {
-              name: "path",
-              value: canonical_root,
-            },
-            db7_err::ErrorParameter::Path {
-              name: "requested_path",
-              value: root.to_path_buf(),
-            },
+            db7_err::ErrorParameter::Path { name: "path", value: canonical_root },
+            db7_err::ErrorParameter::Path { name: "requested_path", value: root.to_path_buf() },
           ],
         )
         .into_io(io::ErrorKind::InvalidInput),

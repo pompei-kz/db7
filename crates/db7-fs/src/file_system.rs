@@ -92,10 +92,7 @@ impl StorageFile for OsFile {
     self.file.lock().unwrap().set_len(len).map_err(|error: io::Error| {
       db7_err::with_parameter(
         db7_err::with_path(p!(IH80TbwH4R), error, &self.path),
-        db7_err::ErrorParameter::Unsigned {
-          name: "length",
-          value: len,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "length", value: len },
       )
     })
   }
@@ -152,14 +149,8 @@ fn file_io_error(place_id: db7_err::PlaceId, error: io::Error, path: &Path, offs
   db7_err::with_parameters(
     db7_err::with_path(place_id, error, path),
     [
-      db7_err::ErrorParameter::Unsigned {
-        name: "offset",
-        value: offset,
-      },
-      db7_err::ErrorParameter::Unsigned {
-        name: "size",
-        value: size as u64,
-      },
+      db7_err::ErrorParameter::Unsigned { name: "offset", value: offset },
+      db7_err::ErrorParameter::Unsigned { name: "size", value: size as u64 },
     ],
   )
 }

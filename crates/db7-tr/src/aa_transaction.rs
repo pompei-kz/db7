@@ -63,14 +63,8 @@ impl TransactionShortId {
             "transaction ID outside rollover zones",
           ),
           [
-            db7_err::ErrorParameter::Unsigned {
-              name: "transaction_id",
-              value: self.get().into(),
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "other_transaction_id",
-              value: other.get().into(),
-            },
+            db7_err::ErrorParameter::Unsigned { name: "transaction_id", value: self.get().into() },
+            db7_err::ErrorParameter::Unsigned { name: "other_transaction_id", value: other.get().into() },
           ],
         ));
       }
@@ -139,10 +133,7 @@ pub struct TransactionOptions {
 
 impl Default for TransactionOptions {
   fn default() -> Self {
-    Self {
-      segment_size_bytes: 8192,
-      segment_count_in_file: 100_000_000,
-    }
+    Self { segment_size_bytes: 8192, segment_count_in_file: 100_000_000 }
   }
 }
 
@@ -161,18 +152,9 @@ impl TransactionOptions {
           "invalid transaction segment geometry",
         ),
         [
-          db7_err::ErrorParameter::Unsigned {
-            name: "segment_size",
-            value: self.segment_size_bytes.into(),
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "segments_per_file",
-            value: self.segment_count_in_file.into(),
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "memory_limit",
-            value: memory_limit as u64,
-          },
+          db7_err::ErrorParameter::Unsigned { name: "segment_size", value: self.segment_size_bytes.into() },
+          db7_err::ErrorParameter::Unsigned { name: "segments_per_file", value: self.segment_count_in_file.into() },
+          db7_err::ErrorParameter::Unsigned { name: "memory_limit", value: memory_limit as u64 },
         ],
       ));
     }

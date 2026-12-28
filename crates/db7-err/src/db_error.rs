@@ -49,24 +49,12 @@ pub struct DbError {
 impl DbError {
   /// Создаёт ошибку заданной категории с контекстными параметрами.
   pub fn new(code: ErrorCode, place_id: PlaceId, message: &'static str, parameters: Vec<ErrorParameter>) -> Self {
-    Self {
-      code,
-      place_id,
-      message: message.into(),
-      parameters,
-      source: None,
-    }
+    Self { code, place_id, message: message.into(), parameters, source: None }
   }
 
   /// Создаёт ошибку с исходной причиной, сохраняемой при распространении.
   pub fn with_source(code: ErrorCode, place_id: PlaceId, source: Box<dyn Error + Send + Sync>) -> Self {
-    Self {
-      code,
-      place_id,
-      message: source.to_string(),
-      parameters: Vec::new(),
-      source: Some(source),
-    }
+    Self { code, place_id, message: source.to_string(), parameters: Vec::new(), source: Some(source) }
   }
 
   /// Добавляет категорию и пояснение к причине, сохраняя её место и параметры при наличии.
@@ -75,13 +63,7 @@ impl DbError {
       Some(detail) => (detail.place_id(), detail.parameters().to_vec()),
       None => (place_id, Vec::new()),
     };
-    Self {
-      code,
-      place_id,
-      message: message.into(),
-      parameters,
-      source: Some(Box::new(source)),
-    }
+    Self { code, place_id, message: message.into(), parameters, source: Some(Box::new(source)) }
   }
 
   /// Возвращает категорию и её стабильный числовой код.

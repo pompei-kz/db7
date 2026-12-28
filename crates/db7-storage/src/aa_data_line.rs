@@ -67,10 +67,7 @@ pub struct LineOptions {
 impl Default for LineOptions {
   /// Задаёт сегменты по 8 КиБ и до 131 072 сегментов на файл (1 ГиБ).
   fn default() -> Self {
-    Self {
-      segment_size_bytes: 8192,
-      segment_count_on_file: 131_072,
-    }
+    Self { segment_size_bytes: 8192, segment_count_on_file: 131_072 }
   }
 }
 

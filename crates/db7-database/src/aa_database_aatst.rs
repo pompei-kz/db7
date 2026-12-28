@@ -81,10 +81,7 @@ fn open__distinguishes_missing_root_and_metadata() {
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 fn open_or_new__uses_defaults_or_saved_prefixes() -> io::Result<()> {
   let fs: MemoryFileSystem = MemoryFileSystem::default();
-  let custom: DatabaseFilePrefixes = DatabaseFilePrefixes {
-    transaction_prefix: "transactions".into(),
-    wal_prefix: "journal".into(),
-  };
+  let custom: DatabaseFilePrefixes = DatabaseFilePrefixes { transaction_prefix: "transactions".into(), wal_prefix: "journal".into() };
 
   //
   //

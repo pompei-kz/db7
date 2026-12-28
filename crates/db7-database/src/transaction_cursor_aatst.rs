@@ -11,17 +11,8 @@ use super::*;
 fn preserves_cursor_wire_format_and_recovers_truncated_slot() -> io::Result<()> {
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let file: Box<dyn StorageFile> = fs.open(&fs.directory().join("db.meta"), FileMode::CreateNew)?;
-  let first: TransactionCursor = TransactionCursor {
-    epoch: 2,
-    last: 1,
-    overlapping: true,
-    generation: 0,
-  };
-  let next: TransactionCursor = TransactionCursor {
-    last: 2,
-    generation: 1,
-    ..first
-  };
+  let first: TransactionCursor = TransactionCursor { epoch: 2, last: 1, overlapping: true, generation: 0 };
+  let next: TransactionCursor = TransactionCursor { last: 2, generation: 1, ..first };
   let mut first_bytes: [u8; 25] = [0; 25];
 
   //

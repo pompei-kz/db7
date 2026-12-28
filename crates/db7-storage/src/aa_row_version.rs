@@ -68,19 +68,11 @@ pub struct RowVersionHeader_DATA {
 impl RowVersionHeader_DATA {
   /// Создаёт заголовок новой версии.
   pub fn new(creator: TransactionShortId) -> Self {
-    Self {
-      created_by_transaction_id: creator,
-      invalidated_by_transaction_id: None,
-      flags: RowVersion_FLAGS::new(),
-    }
+    Self { created_by_transaction_id: creator, invalidated_by_transaction_id: None, flags: RowVersion_FLAGS::new() }
   }
 
   fn convert_byte_order(self, order: ByteOrder) -> Self {
-    let Self {
-      created_by_transaction_id,
-      invalidated_by_transaction_id,
-      flags,
-    }: Self = self;
+    let Self { created_by_transaction_id, invalidated_by_transaction_id, flags }: Self = self;
     Self {
       created_by_transaction_id: Self::convert_id(created_by_transaction_id, order),
       invalidated_by_transaction_id: invalidated_by_transaction_id.map(|id: TransactionShortId| Self::convert_id(id, order)),
@@ -101,14 +93,8 @@ impl RowVersionHeader_DATA {
           "incomplete row version header",
         ),
         [
-          db7_err::ErrorParameter::Unsigned {
-            name: "actual_size",
-            value: bytes.len() as u64,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "expected_size",
-            value: RowVersionHeader_SIZE_BYTES as u64,
-          },
+          db7_err::ErrorParameter::Unsigned { name: "actual_size", value: bytes.len() as u64 },
+          db7_err::ErrorParameter::Unsigned { name: "expected_size", value: RowVersionHeader_SIZE_BYTES as u64 },
         ],
       )
     })?)
@@ -121,10 +107,7 @@ impl RowVersionHeader_DATA {
           "invalid row version header",
           io::Error::new(io::ErrorKind::InvalidData, error.to_string()),
         ),
-        db7_err::ErrorParameter::Unsigned {
-          name: "header_size",
-          value: RowVersionHeader_SIZE_BYTES as u64,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "header_size", value: RowVersionHeader_SIZE_BYTES as u64 },
       )
     })?;
     let header: Self = encoded.convert_byte_order(order);
@@ -135,10 +118,7 @@ impl RowVersionHeader_DATA {
           db7_err::ErrorCode::InvalidRowVersionHeader,
           "invalid row version header",
         ),
-        db7_err::ErrorParameter::Unsigned {
-          name: "reserved_flags",
-          value: header.flags.reserved().into(),
-        },
+        db7_err::ErrorParameter::Unsigned { name: "reserved_flags", value: header.flags.reserved().into() },
       ));
     }
     Ok(header)

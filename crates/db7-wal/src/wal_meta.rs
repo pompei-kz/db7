@@ -62,15 +62,7 @@ struct WalMetaRecord_DATA {
 
 impl WalMetaPayload_DATA {
   fn convert(self, order: ByteOrder) -> Self {
-    let Self {
-      header,
-      byte_order,
-      segment_size,
-      segments_per_file,
-      redo,
-      durable_end,
-      generation,
-    }: Self = self;
+    let Self { header, byte_order, segment_size, segments_per_file, redo, durable_end, generation }: Self = self;
     Self {
       header,
       byte_order,
@@ -95,34 +87,22 @@ pub(crate) fn store(file: &dyn StorageFile, meta: WalMeta) -> io::Result<()> {
     generation: meta.generation,
   }
   .convert(order);
-  let record: WalMetaRecord_DATA = WalMetaRecord_DATA {
-    payload,
-    checksum: order.convert_u32(crc32(bytemuck::bytes_of(&payload))),
-  };
+  let record: WalMetaRecord_DATA = WalMetaRecord_DATA { payload, checksum: order.convert_u32(crc32(bytemuck::bytes_of(&payload))) };
   file
     .write_all_at(meta.generation % 2 * SLOT_STRIDE, bytemuck::bytes_of(&record))
     .map_err(|error: io::Error| {
       db7_err::with_parameters(
         db7_err::with_place(p!(ponF2pCnUn), error),
         [
-          db7_err::ErrorParameter::Unsigned {
-            name: "generation",
-            value: meta.generation,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "offset",
-            value: meta.generation % 2 * SLOT_STRIDE,
-          },
+          db7_err::ErrorParameter::Unsigned { name: "generation", value: meta.generation },
+          db7_err::ErrorParameter::Unsigned { name: "offset", value: meta.generation % 2 * SLOT_STRIDE },
         ],
       )
     })?;
   file.sync_all().map_err(|error: io::Error| {
     db7_err::with_parameter(
       db7_err::with_place(p!(SvO29u4y41), error),
-      db7_err::ErrorParameter::Unsigned {
-        name: "generation",
-        value: meta.generation,
-      },
+      db7_err::ErrorParameter::Unsigned { name: "generation", value: meta.generation },
     )
   })
 }
@@ -141,10 +121,7 @@ pub(crate) fn load(file: &dyn StorageFile) -> io::Result<WalMeta> {
           db7_err::ErrorCode::NoValidWalMetadataCopy,
           "no valid WAL metadata copy",
         ),
-        db7_err::ErrorParameter::Unsigned {
-          name: "copies_checked",
-          value: 2,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "copies_checked", value: 2 },
       )
     })
 }
@@ -156,10 +133,7 @@ fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<WalMeta>> {
       db7_err::with_place(p!(angfRbxxtH), error),
       [
         db7_err::ErrorParameter::Unsigned { name: "slot", value: slot },
-        db7_err::ErrorParameter::Unsigned {
-          name: "offset",
-          value: slot * SLOT_STRIDE,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "offset", value: slot * SLOT_STRIDE },
       ],
     )
   }) {
@@ -180,11 +154,7 @@ fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<WalMeta>> {
   }
   let payload: WalMetaPayload_DATA = raw.convert(order);
   let meta: WalMeta = WalMeta {
-    options: WalOptions {
-      byte_order: order,
-      segment_size_bytes: payload.segment_size,
-      segment_count_on_file: payload.segments_per_file,
-    },
+    options: WalOptions { byte_order: order, segment_size_bytes: payload.segment_size, segment_count_on_file: payload.segments_per_file },
     redo: payload.redo,
     durable_end: payload.durable_end,
     generation: payload.generation,

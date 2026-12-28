@@ -14,22 +14,12 @@ fn stores_both_byte_orders_and_recovers_old_metadata() -> io::Result<()> {
     let path: std::path::PathBuf = fs.directory().join("WL.meta");
     let file: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateNew)?;
     let first: WalMeta = WalMeta {
-      options: WalOptions {
-        byte_order: order,
-        ..WalOptions::default()
-      },
+      options: WalOptions { byte_order: order, ..WalOptions::default() },
       redo: WalRecordRef_DATA::default(),
-      durable_end: WalRecordRef_DATA {
-        segment_index: 0,
-        offset_in_segment: 12,
-      },
+      durable_end: WalRecordRef_DATA { segment_index: 0, offset_in_segment: 12 },
       generation: 0,
     };
-    let second: WalMeta = WalMeta {
-      redo: first.durable_end,
-      generation: 1,
-      ..first
-    };
+    let second: WalMeta = WalMeta { redo: first.durable_end, generation: 1, ..first };
 
     //
     //
@@ -62,10 +52,7 @@ fn load__rejects_invalid_version_byte_order_and_position() -> io::Result<()> {
   let path: std::path::PathBuf = fs.directory().join("WL.meta");
   let file: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateNew)?;
   let meta: WalMeta = WalMeta {
-    options: WalOptions {
-      byte_order: ByteOrder::LittleEndian,
-      ..WalOptions::default()
-    },
+    options: WalOptions { byte_order: ByteOrder::LittleEndian, ..WalOptions::default() },
     redo: WalRecordRef_DATA::default(),
     durable_end: WalRecordRef_DATA::default(),
     generation: 0,

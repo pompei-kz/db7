@@ -56,10 +56,7 @@ pub fn run(output: &mut (impl Write + Send)) -> Result<(), Box<dyn Error>> {
   .map_err(|error: ctrlc::Error| {
     db7_err::with_parameter(
       db7_err::other(p!(hgfY5mbElj), db7_err::ErrorCode::SignalHandlerRegistrationFailed, error),
-      db7_err::ErrorParameter::Text {
-        name: "signal",
-        value: "Ctrl+C".into(),
-      },
+      db7_err::ErrorParameter::Text { name: "signal", value: "Ctrl+C".into() },
     )
   })?;
 
@@ -80,14 +77,8 @@ pub fn run(output: &mut (impl Write + Send)) -> Result<(), Box<dyn Error>> {
             "Поток сервера аварийно завершился.",
           ),
           [
-            db7_err::ErrorParameter::Text {
-              name: "thread",
-              value: "heartbeat".into(),
-            },
-            db7_err::ErrorParameter::Text {
-              name: "panic",
-              value: reason.to_owned(),
-            },
+            db7_err::ErrorParameter::Text { name: "thread", value: "heartbeat".into() },
+            db7_err::ErrorParameter::Text { name: "panic", value: reason.to_owned() },
           ],
         )
       })?

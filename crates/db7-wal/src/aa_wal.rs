@@ -29,11 +29,7 @@ pub struct WalOptions {
 
 impl Default for WalOptions {
   fn default() -> Self {
-    Self {
-      byte_order: ByteOrder::NATIVE,
-      segment_size_bytes: 8192,
-      segment_count_on_file: 131_072,
-    }
+    Self { byte_order: ByteOrder::NATIVE, segment_size_bytes: 8192, segment_count_on_file: 131_072 }
   }
 }
 
@@ -49,20 +45,11 @@ impl WalOptions {
               io::ErrorKind::InvalidInput,
               "invalid WAL segment geometry",
             ),
-            db7_err::ErrorParameter::Unsigned {
-              name: "segment_size",
-              value: self.segment_size_bytes.into(),
-            },
+            db7_err::ErrorParameter::Unsigned { name: "segment_size", value: self.segment_size_bytes.into() },
           ),
-          db7_err::ErrorParameter::Unsigned {
-            name: "segments_per_file",
-            value: self.segment_count_on_file.into(),
-          },
+          db7_err::ErrorParameter::Unsigned { name: "segments_per_file", value: self.segment_count_on_file.into() },
         ),
-        db7_err::ErrorParameter::Unsigned {
-          name: "memory_limit",
-          value: memory_limit as u64,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "memory_limit", value: memory_limit as u64 },
       ));
     }
     Ok(())
@@ -85,14 +72,8 @@ pub struct WalRecordRef_DATA {
 
 impl WalRecordRef_DATA {
   pub(crate) fn convert(self, order: ByteOrder) -> Self {
-    let Self {
-      segment_index,
-      offset_in_segment,
-    }: Self = self;
-    Self {
-      segment_index: order.convert_u64(segment_index),
-      offset_in_segment: order.convert_u32(offset_in_segment),
-    }
+    let Self { segment_index, offset_in_segment }: Self = self;
+    Self { segment_index: order.convert_u64(segment_index), offset_in_segment: order.convert_u32(offset_in_segment) }
   }
 
   pub(crate) fn advance(self, count: usize, size: u32) -> io::Result<Self> {
@@ -107,22 +88,10 @@ impl WalRecordRef_DATA {
             "WAL segment index overflow",
           ),
           [
-            db7_err::ErrorParameter::Unsigned {
-              name: "segment_index",
-              value: self.segment_index,
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "offset",
-              value: self.offset_in_segment.into(),
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "advance_size",
-              value: count as u64,
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "segment_size",
-              value: size,
-            },
+            db7_err::ErrorParameter::Unsigned { name: "segment_index", value: self.segment_index },
+            db7_err::ErrorParameter::Unsigned { name: "offset", value: self.offset_in_segment.into() },
+            db7_err::ErrorParameter::Unsigned { name: "advance_size", value: count as u64 },
+            db7_err::ErrorParameter::Unsigned { name: "segment_size", value: size },
           ],
         )
       })?,
@@ -175,10 +144,7 @@ pub(crate) struct WalRecordHeader_DATA {
 impl WalRecordHeader_DATA {
   fn convert(self, order: ByteOrder) -> Self {
     let Self { length_bytes, record_type }: Self = self;
-    Self {
-      length_bytes: order.convert_u32(length_bytes),
-      record_type: order.convert_u16(record_type),
-    }
+    Self { length_bytes: order.convert_u32(length_bytes), record_type: order.convert_u16(record_type) }
   }
 
   pub(crate) fn encode(&self, order: ByteOrder) -> [u8; HEADER_BYTES] {
@@ -196,24 +162,15 @@ impl WalRecordHeader_DATA {
           "invalid WAL record length",
         ),
         [
-          db7_err::ErrorParameter::Unsigned {
-            name: "record_length",
-            value: length_bytes.into(),
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "segment_size",
-            value: size.into(),
-          },
+          db7_err::ErrorParameter::Unsigned { name: "record_length", value: length_bytes.into() },
+          db7_err::ErrorParameter::Unsigned { name: "segment_size", value: size.into() },
         ],
       ));
     }
     if record_type != 1 {
       return Err(db7_err::with_parameter(
         invalid(p!(PKtX745Aoq), db7_err::ErrorCode::UnknownWalRecordType, "unknown WAL record type"),
-        db7_err::ErrorParameter::Unsigned {
-          name: "record_type",
-          value: record_type.into(),
-        },
+        db7_err::ErrorParameter::Unsigned { name: "record_type", value: record_type.into() },
       ));
     }
     Ok(Self { length_bytes, record_type })

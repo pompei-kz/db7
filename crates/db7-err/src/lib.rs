@@ -3,8 +3,9 @@
 mod database_open_error;
 mod db_error;
 mod error_code;
-mod io_error;
+#[macro_use]
 mod place_id;
+mod io_error;
 
 pub use database_open_error::DatabaseOpenError;
 pub use db_error::{DbError, ErrorParameter, find_db_error};

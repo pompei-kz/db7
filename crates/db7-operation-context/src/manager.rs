@@ -83,10 +83,7 @@ impl OperationDatabase {
           io::ErrorKind::InvalidInput,
           "table has no row version headers",
         ),
-        db7_err::ErrorParameter::Unsigned {
-          name: "table_id",
-          value: table.id().get().into(),
-        },
+        db7_err::ErrorParameter::Unsigned { name: "table_id", value: table.id().get().into() },
       ));
     }
     if !Arc::ptr_eq(table.segment_cache(), &self.cache) {
@@ -97,10 +94,7 @@ impl OperationDatabase {
           io::ErrorKind::InvalidInput,
           "table uses another segment cache",
         ),
-        db7_err::ErrorParameter::Unsigned {
-          name: "table_id",
-          value: table.id().get().into(),
-        },
+        db7_err::ErrorParameter::Unsigned { name: "table_id", value: table.id().get().into() },
       ));
     }
     let table_id: DataLineId = table.id();
@@ -117,10 +111,7 @@ impl OperationDatabase {
           io::ErrorKind::AlreadyExists,
           "table is already registered",
         ),
-        db7_err::ErrorParameter::Unsigned {
-          name: "table_id",
-          value: table_id.get().into(),
-        },
+        db7_err::ErrorParameter::Unsigned { name: "table_id", value: table_id.get().into() },
       ))
     }
   }
@@ -177,22 +168,13 @@ impl OperationContextManager {
     let database_root: std::path::PathBuf = database.database().root().to_path_buf();
     let context: OperationContextHandle = self.create(database);
     let mut operation: OperationContextGuard<'_> = context.lock().await;
-    let mut cleanup: RequestCleanup<'_> = RequestCleanup {
-      manager: self,
-      id: Some(operation.id()),
-    };
+    let mut cleanup: RequestCleanup<'_> = RequestCleanup { manager: self, id: Some(operation.id()) };
     let result: io::Result<T> = request(&mut operation).await.map_err(|error: io::Error| {
       db7_err::with_parameters(
         db7_err::with_operation(p!(E4q3Pm7rYD), error, "выполнение запроса в операционной"),
         [
-          db7_err::ErrorParameter::Unsigned {
-            name: "context_id",
-            value: operation.id(),
-          },
-          db7_err::ErrorParameter::Path {
-            name: "database_root",
-            value: database_root,
-          },
+          db7_err::ErrorParameter::Unsigned { name: "context_id", value: operation.id() },
+          db7_err::ErrorParameter::Path { name: "database_root", value: database_root },
         ],
       )
     });
@@ -240,10 +222,7 @@ impl OperationContextManager {
             io::ErrorKind::NotFound,
             "unknown operation context",
           ),
-          db7_err::ErrorParameter::Unsigned {
-            name: "context_id",
-            value: id,
-          },
+          db7_err::ErrorParameter::Unsigned { name: "context_id", value: id },
         )
       })?;
     context.lock().await.close().await?;

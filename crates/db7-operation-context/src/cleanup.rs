@@ -23,24 +23,12 @@ fn maintenance_error(
   next: Option<TransactionShortId>,
 ) -> io::Error {
   let mut parameters: Vec<db7_err::ErrorParameter> = vec![
-    db7_err::ErrorParameter::Path {
-      name: "database_root",
-      value: database.database().root().to_path_buf(),
-    },
-    db7_err::ErrorParameter::Unsigned {
-      name: "registered_tables",
-      value: state.tables.len() as u64,
-    },
-    db7_err::ErrorParameter::Boolean {
-      name: "overlapping",
-      value: overlapping,
-    },
+    db7_err::ErrorParameter::Path { name: "database_root", value: database.database().root().to_path_buf() },
+    db7_err::ErrorParameter::Unsigned { name: "registered_tables", value: state.tables.len() as u64 },
+    db7_err::ErrorParameter::Boolean { name: "overlapping", value: overlapping },
   ];
   if let Some(id) = next {
-    parameters.push(db7_err::ErrorParameter::Unsigned {
-      name: "next_transaction_id",
-      value: id.get().into(),
-    });
+    parameters.push(db7_err::ErrorParameter::Unsigned { name: "next_transaction_id", value: id.get().into() });
   }
   db7_err::with_parameters(error, parameters)
 }
@@ -163,11 +151,7 @@ async fn clean_tables(state: &mut DatabaseState, overlapping: bool) -> io::Resul
         let Some(original): Option<RowVersionHeader_DATA> = slot else {
           continue;
         };
-        let address: RowVersionRef = RowVersionRef {
-          data_line_id: table.id(),
-          segment,
-          tuple_index,
-        };
+        let address: RowVersionRef = RowVersionRef { data_line_id: table.id(), segment, tuple_index };
         let mut header: RowVersionHeader_DATA = original;
         let mut row_blocked: bool = false;
         let creator: TransactionShortId = header.created_by_transaction_id;

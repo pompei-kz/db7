@@ -38,14 +38,8 @@ pub fn run() -> io::Result<()> {
         "Для TUI нужен интерактивный терминал.",
       ),
       [
-        db7_err::ErrorParameter::Boolean {
-          name: "stdin_is_terminal",
-          value: stdin_is_terminal,
-        },
-        db7_err::ErrorParameter::Boolean {
-          name: "stdout_is_terminal",
-          value: stdout_is_terminal,
-        },
+        db7_err::ErrorParameter::Boolean { name: "stdin_is_terminal", value: stdin_is_terminal },
+        db7_err::ErrorParameter::Boolean { name: "stdout_is_terminal", value: stdout_is_terminal },
       ],
     ));
   }

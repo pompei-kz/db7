@@ -44,10 +44,7 @@ pub struct DatabaseFilePrefixes {
 
 impl Default for DatabaseFilePrefixes {
   fn default() -> Self {
-    Self {
-      transaction_prefix: "tr".into(),
-      wal_prefix: "WL".into(),
-    }
+    Self { transaction_prefix: "tr".into(), wal_prefix: "WL".into() }
   }
 }
 
@@ -63,10 +60,7 @@ impl DatabaseFilePrefixes {
             io::ErrorKind::InvalidInput,
             "metadata prefix exceeds 15 UTF-8 bytes",
           ),
-          db7_err::ErrorParameter::Text {
-            name: "prefix",
-            value: prefix.clone(),
-          },
+          db7_err::ErrorParameter::Text { name: "prefix", value: prefix.clone() },
         ));
       }
     }
@@ -81,15 +75,9 @@ impl DatabaseFilePrefixes {
             io::ErrorKind::InvalidInput,
             "database file prefixes collide",
           ),
-          db7_err::ErrorParameter::Text {
-            name: "transaction_prefix",
-            value: self.transaction_prefix.clone(),
-          },
+          db7_err::ErrorParameter::Text { name: "transaction_prefix", value: self.transaction_prefix.clone() },
         ),
-        db7_err::ErrorParameter::Text {
-          name: "wal_prefix",
-          value: self.wal_prefix.clone(),
-        },
+        db7_err::ErrorParameter::Text { name: "wal_prefix", value: self.wal_prefix.clone() },
       ));
     }
     Ok(())
@@ -110,10 +98,7 @@ pub fn validate_file_prefix(prefix: &str) -> io::Result<()> {
         io::ErrorKind::InvalidInput,
         "invalid database file prefix",
       ),
-      db7_err::ErrorParameter::Text {
-        name: "prefix",
-        value: prefix.to_owned(),
-      },
+      db7_err::ErrorParameter::Text { name: "prefix", value: prefix.to_owned() },
     ));
   }
   Ok(())
@@ -153,10 +138,7 @@ pub(crate) fn read(root: &Path, fs: &dyn FileSystem) -> io::Result<DatabaseFileP
   {
     return Err(db7_err::with_parameter(
       invalid(p!(KO0o6OmFKg)),
-      db7_err::ErrorParameter::Path {
-        name: "path",
-        value: metadata_path,
-      },
+      db7_err::ErrorParameter::Path { name: "path", value: metadata_path },
     ));
   }
   file
@@ -166,30 +148,15 @@ pub(crate) fn read(root: &Path, fs: &dyn FileSystem) -> io::Result<DatabaseFileP
   if &record.header != HEADER {
     return Err(db7_err::with_parameter(
       invalid(p!(RpAg6dRixs)),
-      db7_err::ErrorParameter::Path {
-        name: "path",
-        value: metadata_path,
-      },
+      db7_err::ErrorParameter::Path { name: "path", value: metadata_path },
     ));
   }
   let prefixes: DatabaseFilePrefixes = DatabaseFilePrefixes {
     transaction_prefix: decode(&record.transaction_prefix).map_err(|error: io::Error| {
-      db7_err::with_parameter(
-        error,
-        db7_err::ErrorParameter::Path {
-          name: "path",
-          value: metadata_path.clone(),
-        },
-      )
+      db7_err::with_parameter(error, db7_err::ErrorParameter::Path { name: "path", value: metadata_path.clone() })
     })?,
     wal_prefix: decode(&record.wal_prefix).map_err(|error: io::Error| {
-      db7_err::with_parameter(
-        error,
-        db7_err::ErrorParameter::Path {
-          name: "path",
-          value: metadata_path.clone(),
-        },
-      )
+      db7_err::with_parameter(error, db7_err::ErrorParameter::Path { name: "path", value: metadata_path.clone() })
     })?,
   };
   prefixes.validate().map_err(|error: io::Error| {
@@ -201,10 +168,7 @@ pub(crate) fn read(root: &Path, fs: &dyn FileSystem) -> io::Result<DatabaseFileP
         "invalid database metadata",
         error,
       ),
-      db7_err::ErrorParameter::Path {
-        name: "path",
-        value: metadata_path,
-      },
+      db7_err::ErrorParameter::Path { name: "path", value: metadata_path },
     )
   })?;
   Ok(prefixes)

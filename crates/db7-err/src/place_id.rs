@@ -30,6 +30,7 @@ impl PlaceId {
 ///
 /// Идентификатор записывается без кавычек и проверяется при компиляции.
 #[macro_export]
+#[rustfmt::skip]
 macro_rules! p {
   ($id:tt) => {{
     const PLACE_ID: $crate::PlaceId = $crate::PlaceId::new(stringify!($id));

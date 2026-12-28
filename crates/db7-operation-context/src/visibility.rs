@@ -40,10 +40,7 @@ pub(crate) async fn outcome(store: &TransactionStore, mut id: TransactionShortId
             io::ErrorKind::InvalidData,
             "conditionally committed transaction has no parent",
           ),
-          db7_err::ErrorParameter::Unsigned {
-            name: "transaction_id",
-            value: id.get().into(),
-          },
+          db7_err::ErrorParameter::Unsigned { name: "transaction_id", value: id.get().into() },
         ));
       }
       return Ok(Outcome { root: id, state });

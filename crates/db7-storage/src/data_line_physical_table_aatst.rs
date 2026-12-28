@@ -60,10 +60,11 @@ async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Res
   let missing: io::Error = missing.unwrap();
   let detail: &db7_err::DbError = db7_err::find_db_error(&missing).unwrap();
   assert_eq!(detail.code(), db7_err::ErrorCode::RowVersionSlotIsEmpty);
-  assert!(detail.parameters().contains(&db7_err::ErrorParameter::Unsigned {
-    name: "tuple_index",
-    value: removed.tuple_index as u64
-  }));
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Unsigned { name: "tuple_index", value: removed.tuple_index as u64 })
+  );
   assert_eq!(neighbor.data_line_id, data_line_id);
   assert_eq!(neighbor.tuple_index, 1);
   assert_eq!(appended.tuple_index, 2);

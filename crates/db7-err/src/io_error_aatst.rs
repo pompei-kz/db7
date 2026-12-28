@@ -1,6 +1,5 @@
 //! Проверки сохранения места и исходной ошибки при распространении.
 
-use crate::p;
 use std::{error::Error, io};
 
 use super::*;
@@ -57,10 +56,7 @@ fn reclassify__preserves_location_parameters_and_source() {
       io::ErrorKind::InvalidInput,
       "bad prefix",
     ),
-    crate::ErrorParameter::Text {
-      name: "prefix",
-      value: "bad/".into(),
-    },
+    crate::ErrorParameter::Text { name: "prefix", value: "bad/".into() },
   );
 
   //
@@ -79,9 +75,10 @@ fn reclassify__preserves_location_parameters_and_source() {
   assert_eq!(detail.code(), crate::ErrorCode::InvalidDatabaseMetadata);
   assert_eq!(detail.place_id().to_string(), "X7yZw2H9kQ");
   assert_eq!(result.kind(), io::ErrorKind::InvalidData);
-  assert!(detail.parameters().contains(&crate::ErrorParameter::Text {
-    name: "prefix",
-    value: "bad/".into()
-  }));
+  assert!(
+    detail
+      .parameters()
+      .contains(&crate::ErrorParameter::Text { name: "prefix", value: "bad/".into() })
+  );
   assert!(detail.source().is_some());
 }

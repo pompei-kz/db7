@@ -12,17 +12,8 @@ use super::*;
 fn load__falls_back_to_previous_generation() -> io::Result<()> {
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let file: Box<dyn StorageFile> = fs.open(&fs.directory().join("tr.meta"), FileMode::CreateNew)?;
-  let first: TransactionMeta = TransactionMeta {
-    options: TransactionOptions::default(),
-    epoch: 0,
-    last: None,
-    generation: 0,
-  };
-  let second: TransactionMeta = TransactionMeta {
-    last: TransactionShortId::new(2),
-    generation: 1,
-    ..first
-  };
+  let first: TransactionMeta = TransactionMeta { options: TransactionOptions::default(), epoch: 0, last: None, generation: 0 };
+  let second: TransactionMeta = TransactionMeta { last: TransactionShortId::new(2), generation: 1, ..first };
   store(file.as_ref(), first)?;
   store(file.as_ref(), second)?;
 

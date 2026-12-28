@@ -126,20 +126,11 @@ impl PhysicalTable {
       if file_size != Some(bytes.len() as u64) {
         let mut parameters: Vec<db7_err::ErrorParameter> = vec![
           db7_err::ErrorParameter::Path { name: "path", value: path },
-          db7_err::ErrorParameter::Unsigned {
-            name: "expected_size",
-            value: bytes.len() as u64,
-          },
-          db7_err::ErrorParameter::Text {
-            name: "actual_marker",
-            value: format!("{bytes:02x?}"),
-          },
+          db7_err::ErrorParameter::Unsigned { name: "expected_size", value: bytes.len() as u64 },
+          db7_err::ErrorParameter::Text { name: "actual_marker", value: format!("{bytes:02x?}") },
         ];
         if let Some(size) = file_size {
-          parameters.push(db7_err::ErrorParameter::Unsigned {
-            name: "actual_size",
-            value: size,
-          });
+          parameters.push(db7_err::ErrorParameter::Unsigned { name: "actual_size", value: size });
         }
         return Err(db7_err::with_parameters(
           invalid(
@@ -276,11 +267,7 @@ impl PhysicalTable {
       slices = vec![tuples.last().expect("appended tuple").as_slice()];
     }
     self.write_tuples(Data, segment, &slices).await?;
-    Ok(RowVersionRef {
-      data_line_id: self.id,
-      segment,
-      tuple_index: slices.len() - 1,
-    })
+    Ok(RowVersionRef { data_line_id: self.id, segment, tuple_index: slices.len() - 1 })
   }
 
   /// Обновляет заголовок версии по неизменному адресу.
@@ -350,10 +337,7 @@ impl PhysicalTable {
           io::ErrorKind::InvalidInput,
           "table has no row version headers",
         ),
-        db7_err::ErrorParameter::Unsigned {
-          name: "table_id",
-          value: self.id.get().into(),
-        },
+        db7_err::ErrorParameter::Unsigned { name: "table_id", value: self.id.get().into() },
       ));
     }
     Ok(())
@@ -370,10 +354,7 @@ impl PhysicalTable {
             io::ErrorKind::InvalidInput,
             "row belongs to another table",
           ),
-          db7_err::ErrorParameter::Unsigned {
-            name: "expected_table_id",
-            value: self.id.get().into(),
-          },
+          db7_err::ErrorParameter::Unsigned { name: "expected_table_id", value: self.id.get().into() },
         ),
         address,
       ));
@@ -400,18 +381,9 @@ fn with_row_address(error: io::Error, address: RowVersionRef) -> io::Error {
   db7_err::with_parameters(
     error,
     [
-      db7_err::ErrorParameter::Unsigned {
-        name: "table_id",
-        value: address.data_line_id.get().into(),
-      },
-      db7_err::ErrorParameter::Unsigned {
-        name: "segment_index",
-        value: address.segment.0,
-      },
-      db7_err::ErrorParameter::Unsigned {
-        name: "tuple_index",
-        value: address.tuple_index as u64,
-      },
+      db7_err::ErrorParameter::Unsigned { name: "table_id", value: address.data_line_id.get().into() },
+      db7_err::ErrorParameter::Unsigned { name: "segment_index", value: address.segment.0 },
+      db7_err::ErrorParameter::Unsigned { name: "tuple_index", value: address.tuple_index as u64 },
     ],
   )
 }

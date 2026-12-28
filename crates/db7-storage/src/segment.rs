@@ -142,14 +142,8 @@ impl SegmentHeader_DATA {
       return Err(db7_err::with_parameters(
         invalid(p!(k4LeNO1w4s), db7_err::ErrorCode::ShortSegmentHeader, "short segment header"),
         [
-          db7_err::ErrorParameter::Unsigned {
-            name: "actual_size",
-            value: bytes.len() as u64,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "minimum_size",
-            value: (HEADER_FIELDS + width) as u64,
-          },
+          db7_err::ErrorParameter::Unsigned { name: "actual_size", value: bytes.len() as u64 },
+          db7_err::ErrorParameter::Unsigned { name: "minimum_size", value: (HEADER_FIELDS + width) as u64 },
         ],
       ));
     }
@@ -163,18 +157,9 @@ impl SegmentHeader_DATA {
         return Err(db7_err::with_parameters(
           invalid(p!(zTPdFJzHqx), db7_err::ErrorCode::InvalidSegmentState, "invalid segment state"),
           [
-            db7_err::ErrorParameter::Unsigned {
-              name: "state",
-              value: prefix.state.into(),
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "tuple_count",
-              value: tuple_count.into(),
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "next_segment",
-              value: u64::from_le(prefix.next),
-            },
+            db7_err::ErrorParameter::Unsigned { name: "state", value: prefix.state.into() },
+            db7_err::ErrorParameter::Unsigned { name: "tuple_count", value: tuple_count.into() },
+            db7_err::ErrorParameter::Unsigned { name: "next_segment", value: u64::from_le(prefix.next) },
           ],
         ));
       }
@@ -192,14 +177,8 @@ impl SegmentHeader_DATA {
           "invalid segment header reserve",
         ),
         [
-          db7_err::ErrorParameter::Unsigned {
-            name: "offset",
-            value: (HEADER_FIELDS + offset) as u64,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "value",
-            value: value.into(),
-          },
+          db7_err::ErrorParameter::Unsigned { name: "offset", value: (HEADER_FIELDS + offset) as u64 },
+          db7_err::ErrorParameter::Unsigned { name: "value", value: value.into() },
         ],
       ));
     }
@@ -214,10 +193,7 @@ impl SegmentHeader_DATA {
       SegmentState::Allocated => (0, None),
       SegmentState::Free { next_free_segment } => (1, next_free_segment),
     };
-    let prefix: SegmentHeaderPrefix_DATA = SegmentHeaderPrefix_DATA {
-      state,
-      next: encode_index(next).to_le(),
-    };
+    let prefix: SegmentHeaderPrefix_DATA = SegmentHeaderPrefix_DATA { state, next: encode_index(next).to_le() };
     bytes[..HEADER_FIELDS].copy_from_slice(bytemuck::bytes_of(&prefix));
     let count_offset: usize = bytes.len() - width;
     write_small(&mut bytes[count_offset..], self.tuple_count as usize);
@@ -251,14 +227,8 @@ impl<'a> Segment<'a> {
         db7_err::with_parameters(
           invalid(p!(Ft1ishGLn5), db7_err::ErrorCode::ShortSegment, "short segment"),
           [
-            db7_err::ErrorParameter::Unsigned {
-              name: "actual_size",
-              value: bytes.len() as u64,
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "required_size",
-              value: header_size as u64,
-            },
+            db7_err::ErrorParameter::Unsigned { name: "actual_size", value: bytes.len() as u64 },
+            db7_err::ErrorParameter::Unsigned { name: "required_size", value: header_size as u64 },
           ],
         )
       })?,
@@ -267,10 +237,7 @@ impl<'a> Segment<'a> {
     if let SegmentState::Free { next_free_segment } = header.state {
       return Err(db7_err::with_parameter(
         bad_input(p!(BE4NE0gmZ9), db7_err::ErrorCode::SegmentIsFree, "segment is free"),
-        db7_err::ErrorParameter::Unsigned {
-          name: "next_free_segment",
-          value: encode_index(next_free_segment),
-        },
+        db7_err::ErrorParameter::Unsigned { name: "next_free_segment", value: encode_index(next_free_segment) },
       ));
     }
     let count: usize = header.tuple_count as usize;
@@ -283,27 +250,13 @@ impl<'a> Segment<'a> {
           "tuple references exceed segment",
         ),
         [
-          db7_err::ErrorParameter::Unsigned {
-            name: "segment_size",
-            value: bytes.len() as u64,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "header_size",
-            value: header_size as u64,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "tuple_count",
-            value: count as u64,
-          },
+          db7_err::ErrorParameter::Unsigned { name: "segment_size", value: bytes.len() as u64 },
+          db7_err::ErrorParameter::Unsigned { name: "header_size", value: header_size as u64 },
+          db7_err::ErrorParameter::Unsigned { name: "tuple_count", value: count as u64 },
         ],
       ));
     }
-    let segment: Self = Self {
-      bytes,
-      header_size,
-      width,
-      count,
-    };
+    let segment: Self = Self { bytes, header_size, width, count };
     let mut previous: usize = 0;
     for i in 0..count {
       let offset: usize = segment.offset(i);
@@ -311,22 +264,10 @@ impl<'a> Segment<'a> {
         return Err(db7_err::with_parameters(
           invalid(p!(ILmEbR3f1n), db7_err::ErrorCode::InvalidTupleOffset, "invalid tuple offset"),
           [
-            db7_err::ErrorParameter::Unsigned {
-              name: "tuple_index",
-              value: i as u64,
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "offset",
-              value: offset as u64,
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "previous_offset",
-              value: previous as u64,
-            },
-            db7_err::ErrorParameter::Unsigned {
-              name: "data_capacity",
-              value: (bytes.len() - first_data) as u64,
-            },
+            db7_err::ErrorParameter::Unsigned { name: "tuple_index", value: i as u64 },
+            db7_err::ErrorParameter::Unsigned { name: "offset", value: offset as u64 },
+            db7_err::ErrorParameter::Unsigned { name: "previous_offset", value: previous as u64 },
+            db7_err::ErrorParameter::Unsigned { name: "data_capacity", value: (bytes.len() - first_data) as u64 },
           ],
         ));
       }
@@ -378,14 +319,8 @@ pub(crate) fn check_tuples(size: usize, header_size: usize, tuples: &[&[u8]], al
     db7_err::with_parameters(
       bad_input(p!(vzcSiYZ6GM), db7_err::ErrorCode::TooManyTuples, "too many tuples"),
       [
-        db7_err::ErrorParameter::Unsigned {
-          name: "tuple_count",
-          value: tuples.len() as u64,
-        },
-        db7_err::ErrorParameter::Unsigned {
-          name: "reference_width",
-          value: width as u64,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "tuple_count", value: tuples.len() as u64 },
+        db7_err::ErrorParameter::Unsigned { name: "reference_width", value: width as u64 },
       ],
     )
   })?;
@@ -398,32 +333,17 @@ pub(crate) fn check_tuples(size: usize, header_size: usize, tuples: &[&[u8]], al
           db7_err::ErrorCode::ATupleMustContainAtLeastOneByte,
           "a tuple must contain at least one byte",
         ),
-        db7_err::ErrorParameter::Unsigned {
-          name: "tuple_index",
-          value: index as u64,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "tuple_index", value: index as u64 },
       ));
     }
     used = used.checked_add(tuple.len()).ok_or_else(|| {
       db7_err::with_parameters(
         bad_input(p!(wMV576NLpr), db7_err::ErrorCode::TuplesExceedSegment, "tuples exceed segment"),
         [
-          db7_err::ErrorParameter::Unsigned {
-            name: "used_size",
-            value: used as u64,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "tuple_index",
-            value: index as u64,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "tuple_size",
-            value: tuple.len() as u64,
-          },
-          db7_err::ErrorParameter::Unsigned {
-            name: "available_size",
-            value: available as u64,
-          },
+          db7_err::ErrorParameter::Unsigned { name: "used_size", value: used as u64 },
+          db7_err::ErrorParameter::Unsigned { name: "tuple_index", value: index as u64 },
+          db7_err::ErrorParameter::Unsigned { name: "tuple_size", value: tuple.len() as u64 },
+          db7_err::ErrorParameter::Unsigned { name: "available_size", value: available as u64 },
         ],
       )
     })?;
@@ -432,14 +352,8 @@ pub(crate) fn check_tuples(size: usize, header_size: usize, tuples: &[&[u8]], al
     return Err(db7_err::with_parameters(
       bad_input(p!(cAPAvYAc7W), db7_err::ErrorCode::TuplesExceedSegment, "tuples exceed segment"),
       [
-        db7_err::ErrorParameter::Unsigned {
-          name: "required_size",
-          value: used as u64,
-        },
-        db7_err::ErrorParameter::Unsigned {
-          name: "available_size",
-          value: available as u64,
-        },
+        db7_err::ErrorParameter::Unsigned { name: "required_size", value: used as u64 },
+        db7_err::ErrorParameter::Unsigned { name: "available_size", value: available as u64 },
       ],
     ));
   }
@@ -452,11 +366,7 @@ pub(crate) fn write_tuples(bytes: &mut [u8], header_size: usize, tuples: &[&[u8]
   let width: usize = index_width(bytes.len());
   let size: usize = bytes.len();
   bytes[header_size..].fill(0);
-  SegmentHeader_DATA {
-    state: SegmentState::Allocated,
-    tuple_count: tuples.len() as u32,
-  }
-  .write(&mut bytes[..header_size], width);
+  SegmentHeader_DATA { state: SegmentState::Allocated, tuple_count: tuples.len() as u32 }.write(&mut bytes[..header_size], width);
   let mut offset: usize = 0;
   for (i, tuple) in tuples.iter().enumerate() {
     let end: usize = size - offset;
