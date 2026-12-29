@@ -35,10 +35,10 @@ pub(crate) struct SetState {
 pub(crate) fn file_indices(file_system: &dyn FileSystem, directory: &Path, prefix: &str) -> io::Result<Vec<u64>> {
   let mut files: Vec<u64> = Vec::new();
 
-  for name in file_system
+  let names: Vec<std::ffi::OsString> = file_system
     .read_dir_names(directory)
-    .map_err(|error: io::Error| db7_err::with_path(p!(xsnUX5tAQf), error, directory))?
-  {
+    .map_err(|error: io::Error| db7_err::with_path(p!(xsnUX5tAQf), error, directory))?;
+  for name in names {
     let Some(suffix): Option<&str> = name.to_str().and_then(|name: &str| name.strip_prefix(prefix)) else {
       continue;
     };

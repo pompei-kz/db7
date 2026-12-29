@@ -124,10 +124,10 @@ impl Wal {
       let path: PathBuf = directory.join(format!("{prefix_for_io}.meta"));
       if create.is_some() {
         let stem: String = format!("{prefix_for_io}.");
-        for name in fs
+        let names: Vec<std::ffi::OsString> = fs
           .read_dir_names(&directory)
-          .map_err(|error: io::Error| db7_err::with_path(p!(jzQ72NkwcE), error, &directory))?
-        {
+          .map_err(|error: io::Error| db7_err::with_path(p!(jzQ72NkwcE), error, &directory))?;
+        for name in names {
           if name
             .to_str()
             .and_then(|name: &str| name.strip_prefix(&stem))

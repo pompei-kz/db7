@@ -108,10 +108,10 @@ impl TransactionStore {
         if create.is_some() {
           let states: String = format!("{prefix}.state.");
           let parents: String = format!("{prefix}.parent.");
-          for name in fs
+          let names: Vec<std::ffi::OsString> = fs
             .read_dir_names(&root)
-            .map_err(|error: io::Error| db7_err::with_path(p!(KvQy4vnifs), error, &root))?
-          {
+            .map_err(|error: io::Error| db7_err::with_path(p!(KvQy4vnifs), error, &root))?;
+          for name in names {
             if name
               .to_str()
               .is_some_and(|name: &str| name.starts_with(&states) || name.starts_with(&parents))
