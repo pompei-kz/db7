@@ -9,7 +9,8 @@ use super::*;
 fn converts_header_in_both_byte_orders() -> io::Result<()> {
   let mut header: RowVersionHeader_DATA = RowVersionHeader_DATA::new(TransactionShortId::new(0x0102_0304).unwrap());
   header.invalidated_by_transaction_id = TransactionShortId::new(0x1112_1314);
-  header.flags.set_created_by_transaction_id_frozen(true);
+  header.flags
+        .set_created_by_transaction_id_frozen(true);
   let mut little: [u8; 10] = [0; 10];
   let mut big: [u8; 10] = [0; 10];
 

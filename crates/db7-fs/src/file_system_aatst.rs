@@ -11,12 +11,15 @@ use super::{FileMode, FileSystem, OsFileSystem, StorageFile};
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 fn open__reports_missing_file_code_and_path() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
-  let path: PathBuf = directory.path().join("missing");
+  let path: PathBuf = directory.path()
+                               .join("missing");
   let file_system: OsFileSystem = OsFileSystem;
 
   //
   //
-  let error: io::Error = file_system.open(&path, FileMode::Read).err().unwrap();
+  let error: io::Error = file_system.open(&path, FileMode::Read)
+                                    .err()
+                                    .unwrap();
   //
   //
 
@@ -24,7 +27,9 @@ fn open__reports_missing_file_code_and_path() -> io::Result<()> {
   let detail: &db7_err::DbError = db7_err::find_db_error(&error).unwrap();
   assert_eq!(detail.code(), db7_err::ErrorCode::IoNotFound);
   assert!(matches!(&detail.parameters()[0], db7_err::ErrorParameter::Path { name: "path", value } if value == &path));
-  assert!(error.to_string().contains(&path.display().to_string()));
+  assert!(error.to_string()
+               .contains(&path.display()
+                              .to_string()));
   Ok(())
 }
 
@@ -33,7 +38,8 @@ fn open__reports_missing_file_code_and_path() -> io::Result<()> {
 fn writes_and_reads_real_file_at_offsets() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let file_system: OsFileSystem = OsFileSystem;
-  let path: PathBuf = directory.path().join("segments");
+  let path: PathBuf = directory.path()
+                               .join("segments");
   let file: Box<dyn StorageFile> = file_system.open(&path, FileMode::CreateNew)?;
 
   let mut bytes: [u8; 4] = [0; 4];
@@ -60,16 +66,10 @@ fn writes_and_reads_real_file_at_offsets() -> io::Result<()> {
   assert_eq!(end_of_file.kind(), io::ErrorKind::UnexpectedEof);
   let detail: &db7_err::DbError = db7_err::find_db_error(&end_of_file).unwrap();
   assert_eq!(detail.code(), db7_err::ErrorCode::IoUnexpectedEof);
-  assert!(
-    detail
-      .parameters()
-      .contains(&db7_err::ErrorParameter::Unsigned { name: "offset", value: 6 })
-  );
-  assert!(
-    detail
-      .parameters()
-      .contains(&db7_err::ErrorParameter::Unsigned { name: "size", value: 1 })
-  );
+  assert!(detail.parameters()
+                .contains(&db7_err::ErrorParameter::Unsigned { name: "offset", value: 6 }));
+  assert!(detail.parameters()
+                .contains(&db7_err::ErrorParameter::Unsigned { name: "size", value: 1 }));
   Ok(())
 }
 
@@ -79,9 +79,12 @@ fn writes_and_reads_real_file_at_offsets() -> io::Result<()> {
 fn read_dir_names__returns_immediate_entry_names() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let file_system: OsFileSystem = OsFileSystem;
-  fs::write(directory.path().join("75.meta"), b"meta")?;
+  fs::write(directory.path()
+                     .join("75.meta"),
+            b"meta")?;
 
-  let nested: PathBuf = directory.path().join("nested");
+  let nested: PathBuf = directory.path()
+                                 .join("nested");
   fs::create_dir(&nested)?;
   fs::write(nested.join("75.0"), b"data")?;
 
@@ -102,15 +105,15 @@ fn read_dir_names__returns_immediate_entry_names() -> io::Result<()> {
 fn open__does_not_truncate_existing_files_in_creation_modes() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let file_system: OsFileSystem = OsFileSystem;
-  let path: PathBuf = directory.path().join("75.meta");
+  let path: PathBuf = directory.path()
+                               .join("75.meta");
   fs::write(&path, b"meta")?;
 
   //
   //
-  let duplicate: Option<io::ErrorKind> = file_system
-    .open(&path, FileMode::CreateNew)
-    .err()
-    .map(|error: io::Error| error.kind());
+  let duplicate: Option<io::ErrorKind> = file_system.open(&path, FileMode::CreateNew)
+                                                    .err()
+                                                    .map(|error: io::Error| error.kind());
   let existing: Box<dyn StorageFile> = file_system.open(&path, FileMode::CreateIfMissing)?;
   //
   //
@@ -128,7 +131,8 @@ fn open__does_not_truncate_existing_files_in_creation_modes() -> io::Result<()> 
 fn try_lock__releases_exclusive_lock_when_owner_closes() -> io::Result<()> {
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let file_system: OsFileSystem = OsFileSystem;
-  let path: PathBuf = directory.path().join("75.meta");
+  let path: PathBuf = directory.path()
+                               .join("75.meta");
 
   let owner: Box<dyn StorageFile> = file_system.open(&path, FileMode::CreateNew)?;
   let other: Box<dyn StorageFile> = file_system.open(&path, FileMode::ReadWrite)?;
@@ -142,7 +146,9 @@ fn try_lock__releases_exclusive_lock_when_owner_closes() -> io::Result<()> {
   //
   //
 
-  assert_eq!(occupied.unwrap_err().kind(), io::ErrorKind::WouldBlock);
+  assert_eq!(occupied.unwrap_err()
+                     .kind(),
+             io::ErrorKind::WouldBlock);
   assert!(released.is_ok());
   Ok(())
 }

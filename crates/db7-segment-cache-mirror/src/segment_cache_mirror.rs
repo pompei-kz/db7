@@ -118,12 +118,18 @@ struct Index {
 impl Index {
   fn record_access(&mut self, key: &SegmentKey) -> &mut Entry {
     self.sequence += 1;
-    if self.sequence.is_multiple_of(1024) {
-      for entry in self.entries.values_mut() {
+    if self.sequence
+           .is_multiple_of(1024)
+    {
+      for entry in self.entries
+                       .values_mut()
+      {
         entry.uses /= 2;
       }
     }
-    let entry: &mut Entry = self.entries.get_mut(key).unwrap();
+    let entry: &mut Entry = self.entries
+                                .get_mut(key)
+                                .unwrap();
     entry.uses += 1;
     entry.last = self.sequence;
     entry
@@ -164,7 +170,8 @@ impl SegmentCacheMirror {
 
   /// Возвращает канонический путь к корневому каталогу БД.
   pub fn database_root(&self) -> &Path {
-    self.database.root()
+    self.database
+        .root()
   }
 
   /// Возвращает предел памяти для буферов сегментов в байтах.
@@ -174,7 +181,8 @@ impl SegmentCacheMirror {
 
   /// Возвращает суммарный размер буферов сегментов в кеше и резервов под текущие загрузки в байтах.
   pub fn bytes_in_use(&self) -> usize {
-    self.index().used
+    self.index()
+        .used
   }
 
   /// Возвращает файловую систему для открытия линий и их сегментов.
@@ -183,7 +191,9 @@ impl SegmentCacheMirror {
   }
 
   fn index(&self) -> MutexGuard<'_, Index> {
-    self.index.lock().expect("segment cache index poisoned")
+    self.index
+        .lock()
+        .expect("segment cache index poisoned")
   }
 
   /// Регистрирует одно открытие линии и возвращает его уникальный в этом кеше идентификатор.
@@ -192,7 +202,8 @@ impl SegmentCacheMirror {
   pub fn register_line(&self) -> u64 {
     let mut index: MutexGuard<'_, Index> = self.index();
     let key: u64 = index.next_line;
-    index.next_line = key.checked_add(1).expect("segment cache key space exhausted");
+    index.next_line = key.checked_add(1)
+                         .expect("segment cache key space exhausted");
     key
   }
 
@@ -203,17 +214,19 @@ impl SegmentCacheMirror {
   pub fn discard_line(&self, line: u64) {
     let mut index: MutexGuard<'_, Index> = self.index();
     let mut discarded: usize = 0;
-    index.entries.retain(|key: &SegmentKey, entry: &mut Entry| {
-      if key.line == line && entry.pins == 0 && matches!(entry.state, EntryState::Ready(_)) {
-        discarded += entry.size;
-        false
-      } else {
-        true
-      }
-    });
+    index.entries
+         .retain(|key: &SegmentKey, entry: &mut Entry| {
+           if key.line == line && entry.pins == 0 && matches!(entry.state, EntryState::Ready(_)) {
+             discarded += entry.size;
+             false
+           } else {
+             true
+           }
+         });
     index.used -= discarded;
     drop(index);
-    self.changed.notify(usize::MAX);
+    self.changed
+        .notify(usize::MAX);
   }
 
   /// Возвращает закреплённый слот. При попадании учитывает обращение, при промахе
@@ -226,39 +239,35 @@ impl SegmentCacheMirror {
   /// Возвращает ошибку при некорректном относительном пути, превышении бюджета
   /// кеша или сбое чтения либо записи при вытеснении.
   pub async fn get(self: &Arc<Self>, key: &SegmentKey, size: usize, owner: &Arc<dyn StorageFile>) -> io::Result<Pin> {
-    if key.path.as_os_str().is_empty()
-      || !key
-        .path
-        .components()
-        .all(|component: Component<'_>| matches!(component, Component::Normal(_)))
+    if key.path
+          .as_os_str()
+          .is_empty()
+       || !key.path
+              .components()
+              .all(|component: Component<'_>| matches!(component, Component::Normal(_)))
     {
-      return Err(db7_err::with_parameter(
-        db7_err::new(
-          p!(fXX4VElE5R),
-          db7_err::ErrorCode::SegmentPathMustBeRelativeToTheDatabaseRoot,
-          io::ErrorKind::InvalidInput,
-          "segment path must be relative to the database root",
-        ),
-        db7_err::ErrorParameter::Path { name: "path", value: key.path.clone() },
-      ));
+      return Err(db7_err::with_parameter(db7_err::new(p!(fXX4VElE5R),
+                                                      db7_err::ErrorCode::SegmentPathMustBeRelativeToTheDatabaseRoot,
+                                                      io::ErrorKind::InvalidInput,
+                                                      "segment path must be relative to the database root"),
+                                         db7_err::ErrorParameter::Path { name: "path",
+                                                                         value: key.path
+                                                                                   .clone() }));
     }
     if size > self.segment_memory_limit_bytes {
-      return Err(db7_err::with_parameter(
-        db7_err::with_parameter(
-          db7_err::new(
-            p!(fpBYgOybvO),
-            db7_err::ErrorCode::SegmentExceedsCacheCapacity,
-            io::ErrorKind::InvalidInput,
-            "segment exceeds cache capacity",
-          ),
-          db7_err::ErrorParameter::Unsigned { name: "segment_size", value: size as u64 },
-        ),
-        db7_err::ErrorParameter::Unsigned { name: "cache_limit", value: self.segment_memory_limit_bytes as u64 },
-      ));
+      return Err(db7_err::with_parameter(db7_err::with_parameter(db7_err::new(p!(fpBYgOybvO),
+                                                                              db7_err::ErrorCode::SegmentExceedsCacheCapacity,
+                                                                              io::ErrorKind::InvalidInput,
+                                                                              "segment exceeds cache capacity"),
+                                                                 db7_err::ErrorParameter::Unsigned { name: "segment_size",
+                                                                                                     value: size as u64 }),
+                                         db7_err::ErrorParameter::Unsigned { name: "cache_limit",
+                                                                             value: self.segment_memory_limit_bytes as u64 }));
     }
 
     loop {
-      let listener: event_listener::EventListener = self.changed.listen();
+      let listener: event_listener::EventListener = self.changed
+                                                        .listen();
       match self.request(key, size) {
         Request::Ready(slot) => return Ok(slot),
         Request::Load(operation) => {
@@ -273,7 +282,9 @@ impl SegmentCacheMirror {
 
   fn request(self: &Arc<Self>, key: &SegmentKey, size: usize) -> Request {
     let mut index: MutexGuard<'_, Index> = self.index();
-    if index.entries.contains_key(key) {
+    if index.entries
+            .contains_key(key)
+    {
       if !matches!(index.entries[key].state, EntryState::Ready(_)) {
         return Request::Wait;
       }
@@ -282,22 +293,23 @@ impl SegmentCacheMirror {
 
     if size <= self.segment_memory_limit_bytes - index.used {
       index.used += size;
-      index
-        .entries
-        .insert(key.clone(), Entry { state: EntryState::Loading, size, pins: 0, uses: 0, last: 0 });
+      index.entries
+           .insert(key.clone(), Entry { state: EntryState::Loading, size, pins: 0, uses: 0, last: 0 });
       return Request::Load(Operation { cache: Arc::clone(self), key: key.clone(), original: None, finished: false });
     }
 
-    let candidate: Option<SegmentKey> = index
-      .entries
-      .iter()
-      .filter(|(_, entry): &(&SegmentKey, &Entry)| entry.pins == 0 && matches!(entry.state, EntryState::Ready(_)))
-      .min_by_key(|(_, entry): &(&SegmentKey, &Entry)| (entry.uses, entry.last))
-      .map(|(key, _): (&SegmentKey, &Entry)| key.clone());
+    let candidate: Option<SegmentKey> =
+      index.entries
+           .iter()
+           .filter(|(_, entry): &(&SegmentKey, &Entry)| entry.pins == 0 && matches!(entry.state, EntryState::Ready(_)))
+           .min_by_key(|(_, entry): &(&SegmentKey, &Entry)| (entry.uses, entry.last))
+           .map(|(key, _): (&SegmentKey, &Entry)| key.clone());
     let Some(key): Option<SegmentKey> = candidate else {
       return Request::Wait;
     };
-    let entry: &mut Entry = index.entries.get_mut(&key).unwrap();
+    let entry: &mut Entry = index.entries
+                                 .get_mut(&key)
+                                 .unwrap();
     let EntryState::Ready(slot): EntryState = std::mem::replace(&mut entry.state, EntryState::Evicting) else {
       unreachable!()
     };
@@ -318,21 +330,25 @@ impl SegmentCacheMirror {
   /// `line` — идентификатор, полученный от [`Self::register_line`]. При ошибке записи
   /// соответствующий слот сохраняет признак изменений для повторной попытки.
   pub async fn flush_line(self: &Arc<Self>, line: u64) -> io::Result<()> {
-    self.flush_slots(Some(line)).await
+    self.flush_slots(Some(line))
+        .await
   }
 
   /// Дожидается текущих операций зеркала и синхронизирует изменённые сегменты всех линий.
   /// Для согласованного контрольного сброса вызывающая сторона останавливает изменения до завершения вызова.
   pub async fn flush_all(self: &Arc<Self>) -> io::Result<()> {
-    self.flush_slots(None).await
+    self.flush_slots(None)
+        .await
   }
 
   async fn flush_slots(self: &Arc<Self>, line: Option<u64>) -> io::Result<()> {
     loop {
-      let listener: event_listener::EventListener = self.changed.listen();
+      let listener: event_listener::EventListener = self.changed
+                                                        .listen();
       if let Some(pins) = self.ready_slots(line) {
         for pin in pins {
-          pin.flush().await?;
+          pin.flush()
+             .await?;
         }
         return Ok(());
       }
@@ -342,19 +358,19 @@ impl SegmentCacheMirror {
 
   fn ready_slots(self: &Arc<Self>, line: Option<u64>) -> Option<Vec<Pin>> {
     let mut index: MutexGuard<'_, Index> = self.index();
-    if index.entries.iter().any(|(key, entry): (&SegmentKey, &Entry)| {
-      line.is_none_or(|line: u64| key.line == line) && !matches!(entry.state, EntryState::Ready(_))
-    }) {
+    if index.entries
+            .iter()
+            .any(|(key, entry): (&SegmentKey, &Entry)| {
+              line.is_none_or(|line: u64| key.line == line) && !matches!(entry.state, EntryState::Ready(_))
+            })
+    {
       return None;
     }
-    Some(
-      index
-        .entries
-        .iter_mut()
-        .filter(|(key, _): &(&SegmentKey, &mut Entry)| line.is_none_or(|line: u64| key.line == line))
-        .map(|(_, entry): (&SegmentKey, &mut Entry)| self.pin(entry))
-        .collect(),
-    )
+    Some(index.entries
+              .iter_mut()
+              .filter(|(key, _): &(&SegmentKey, &mut Entry)| line.is_none_or(|line: u64| key.line == line))
+              .map(|(_, entry): (&SegmentKey, &mut Entry)| self.pin(entry))
+              .collect())
   }
 }
 
@@ -403,25 +419,51 @@ struct Operation {
 
 impl Operation {
   fn load(mut self, size: usize, owner: Arc<dyn StorageFile>) -> io::Result<Pin> {
-    let path: PathBuf = self.cache.database_root().join(&self.key.path);
-    let file: Box<dyn StorageFile> = self
-      .cache
-      .file_system
-      .open(&path, FileMode::Read)
-      .map_err(|error: io::Error| segment_io_error(p!(z8RX3bwsQv), error, &path, self.key.offset, size))?;
+    let path: PathBuf = self.cache
+                            .database_root()
+                            .join(&self.key
+                                       .path);
+    let file: Box<dyn StorageFile> = self.cache
+                                         .file_system
+                                         .open(&path, FileMode::Read)
+                                         .map_err(|error: io::Error| {
+                                           segment_io_error(p!(z8RX3bwsQv),
+                                                            error,
+                                                            &path,
+                                                            self.key
+                                                                .offset,
+                                                            size)
+                                         })?;
     let mut bytes: Box<[u8]> = vec![0; size].into_boxed_slice();
-    file
-      .read_exact_at(self.key.offset, &mut bytes)
-      .map_err(|error: io::Error| segment_io_error(p!(owUVUV1Yus), error, &path, self.key.offset, size))?;
-    let slot: Arc<Slot> =
-      Arc::new(Slot { key: self.key.clone(), owner: Arc::downgrade(&owner), data: RwLock::new(SlotData { bytes, dirty: false }) });
+    file.read_exact_at(self.key
+                           .offset,
+                       &mut bytes)
+        .map_err(|error: io::Error| {
+          segment_io_error(p!(owUVUV1Yus),
+                           error,
+                           &path,
+                           self.key
+                               .offset,
+                           size)
+        })?;
+    let slot: Arc<Slot> = Arc::new(Slot { key: self.key
+                                                   .clone(),
+                                          owner: Arc::downgrade(&owner),
+                                          data: RwLock::new(SlotData { bytes, dirty: false }) });
     let pin: Pin = {
-      let mut index: MutexGuard<'_, Index> = self.cache.index();
-      index.entries.get_mut(&self.key).unwrap().state = EntryState::Ready(slot);
-      self.cache.pin(index.record_access(&self.key))
+      let mut index: MutexGuard<'_, Index> = self.cache
+                                                 .index();
+      index.entries
+           .get_mut(&self.key)
+           .unwrap()
+           .state = EntryState::Ready(slot);
+      self.cache
+          .pin(index.record_access(&self.key))
     };
     self.finished = true;
-    self.cache.changed.notify(usize::MAX);
+    self.cache
+        .changed
+        .notify(usize::MAX);
     Ok(pin)
   }
 
@@ -432,13 +474,18 @@ impl Operation {
     self.original = None;
     self.remove_entry();
     self.finished = true;
-    self.cache.changed.notify(usize::MAX);
+    self.cache
+        .changed
+        .notify(usize::MAX);
     Ok(())
   }
 
   fn remove_entry(&self) {
-    let mut index: MutexGuard<'_, Index> = self.cache.index();
-    let entry: Entry = index.entries.remove(&self.key).unwrap();
+    let mut index: MutexGuard<'_, Index> = self.cache
+                                               .index();
+    let entry: Entry = index.entries
+                            .remove(&self.key)
+                            .unwrap();
     index.used -= entry.size;
   }
 }
@@ -448,33 +495,70 @@ impl Drop for Operation {
     if self.finished {
       return;
     }
-    if let Some(slot) = self.original.take() {
-      self.cache.index().entries.get_mut(&self.key).unwrap().state = EntryState::Ready(slot);
+    if let Some(slot) = self.original
+                            .take()
+    {
+      self.cache
+          .index()
+          .entries
+          .get_mut(&self.key)
+          .unwrap()
+          .state = EntryState::Ready(slot);
     } else {
       self.remove_entry();
     }
-    self.cache.changed.notify(usize::MAX);
+    self.cache
+        .changed
+        .notify(usize::MAX);
   }
 }
 
 impl Slot {
   fn write_back(&self, cache: &SegmentCacheMirror) -> io::Result<()> {
-    let Some(_lease): Option<Arc<dyn StorageFile>> = self.owner.upgrade() else {
+    let Some(_lease): Option<Arc<dyn StorageFile>> = self.owner
+                                                         .upgrade()
+    else {
       return Ok(());
     };
-    let mut data: async_lock::RwLockWriteGuard<'_, SlotData> = self.data.write_blocking();
+    let mut data: async_lock::RwLockWriteGuard<'_, SlotData> = self.data
+                                                                   .write_blocking();
     if data.dirty {
-      let path: PathBuf = cache.database_root().join(&self.key.path);
-      let file: Box<dyn StorageFile> = cache
-        .file_system
-        .open(&path, FileMode::Write)
-        .map_err(|error: io::Error| segment_io_error(p!(cU5r2aNw8H), error, &path, self.key.offset, data.bytes.len()))?;
-      file
-        .write_all_at(self.key.offset, &data.bytes)
-        .map_err(|error: io::Error| segment_io_error(p!(OePEtk4QAl), error, &path, self.key.offset, data.bytes.len()))?;
-      file
-        .sync_data()
-        .map_err(|error: io::Error| segment_io_error(p!(RGqIpUoJ4J), error, &path, self.key.offset, data.bytes.len()))?;
+      let path: PathBuf = cache.database_root()
+                               .join(&self.key
+                                          .path);
+      let file: Box<dyn StorageFile> = cache.file_system
+                                            .open(&path, FileMode::Write)
+                                            .map_err(|error: io::Error| {
+                                              segment_io_error(p!(cU5r2aNw8H),
+                                                               error,
+                                                               &path,
+                                                               self.key
+                                                                   .offset,
+                                                               data.bytes
+                                                                   .len())
+                                            })?;
+      file.write_all_at(self.key
+                            .offset,
+                        &data.bytes)
+          .map_err(|error: io::Error| {
+            segment_io_error(p!(OePEtk4QAl),
+                             error,
+                             &path,
+                             self.key
+                                 .offset,
+                             data.bytes
+                                 .len())
+          })?;
+      file.sync_data()
+          .map_err(|error: io::Error| {
+            segment_io_error(p!(RGqIpUoJ4J),
+                             error,
+                             &path,
+                             self.key
+                                 .offset,
+                             data.bytes
+                                 .len())
+          })?;
       data.dirty = false;
     }
     Ok(())
@@ -482,13 +566,9 @@ impl Slot {
 }
 
 fn segment_io_error(place_id: db7_err::PlaceId, error: io::Error, path: &Path, offset: u64, size: usize) -> io::Error {
-  db7_err::with_parameters(
-    db7_err::with_path(place_id, error, path),
-    [
-      db7_err::ErrorParameter::Unsigned { name: "offset", value: offset },
-      db7_err::ErrorParameter::Unsigned { name: "size", value: size as u64 },
-    ],
-  )
+  db7_err::with_parameters(db7_err::with_path(place_id, error, path),
+                           [db7_err::ErrorParameter::Unsigned { name: "offset", value: offset },
+                            db7_err::ErrorParameter::Unsigned { name: "size", value: size as u64 }])
 }
 
 /// Дескриптор доступа к сегменту. Удерживает слот в кеше до своего освобождения.
@@ -505,13 +585,24 @@ pub struct Pin {
 impl Pin {
   /// Вызывает `read` с байтами сегмента под блокировкой чтения и возвращает результат вызова.
   pub async fn read<T>(&self, read: impl FnOnce(&[u8]) -> T) -> T {
-    read(&self.slot.as_ref().unwrap().data.read().await.bytes)
+    read(&self.slot
+              .as_ref()
+              .unwrap()
+              .data
+              .read()
+              .await
+              .bytes)
   }
 
   /// Помечает слот изменённым и вызывает `modify` с изменяемым буфером под блокировкой записи.
   /// Возвращает результат вызова. Запись на диск происходит при сбросе или вытеснении слота.
   pub async fn modify<T>(&self, modify: impl FnOnce(&mut [u8]) -> T) -> T {
-    let mut data: async_lock::RwLockWriteGuard<'_, SlotData> = self.slot.as_ref().unwrap().data.write().await;
+    let mut data: async_lock::RwLockWriteGuard<'_, SlotData> = self.slot
+                                                                   .as_ref()
+                                                                   .unwrap()
+                                                                   .data
+                                                                   .write()
+                                                                   .await;
     data.dirty = true;
     modify(&mut data.bytes)
   }
@@ -519,19 +610,31 @@ impl Pin {
   /// Записывает и синхронизирует изменённый сегмент, затем освобождает закрепление.
   /// Возвращает ошибку ввода-вывода. В этом случае слот сохраняет признак изменений.
   pub async fn flush(self) -> io::Result<()> {
-    blocking::unblock(move || self.slot.as_ref().unwrap().write_back(&self.cache)).await
+    blocking::unblock(move || {
+      self.slot
+          .as_ref()
+          .unwrap()
+          .write_back(&self.cache)
+    }).await
   }
 }
 
 impl Drop for Pin {
   fn drop(&mut self) {
-    let mut index: MutexGuard<'_, Index> = self.cache.index();
-    let slot: Arc<Slot> = self.slot.take().unwrap();
-    let entry: &mut Entry = index.entries.get_mut(&slot.key).unwrap();
+    let mut index: MutexGuard<'_, Index> = self.cache
+                                               .index();
+    let slot: Arc<Slot> = self.slot
+                              .take()
+                              .unwrap();
+    let entry: &mut Entry = index.entries
+                                 .get_mut(&slot.key)
+                                 .unwrap();
     drop(slot);
     entry.pins -= 1;
     drop(index);
-    self.cache.changed.notify(usize::MAX);
+    self.cache
+        .changed
+        .notify(usize::MAX);
   }
 }
 

@@ -60,7 +60,9 @@ impl DbError {
   /// Добавляет категорию и пояснение к причине, сохраняя её место и параметры при наличии.
   pub(crate) fn with_context(code: ErrorCode, place_id: PlaceId, message: &'static str, source: io::Error) -> Self {
     let (place_id, parameters): (PlaceId, Vec<ErrorParameter>) = match find_db_error(&source) {
-      Some(detail) => (detail.place_id(), detail.parameters().to_vec()),
+      Some(detail) => (detail.place_id(),
+                       detail.parameters()
+                             .to_vec()),
       None => (place_id, Vec::new()),
     };
     Self { code, place_id, message: message.into(), parameters, source: Some(Box::new(source)) }
@@ -82,12 +84,12 @@ impl DbError {
   }
 
   pub(crate) fn add_parameter(&mut self, parameter: ErrorParameter) {
-    if !self
-      .parameters
-      .iter()
-      .any(|existing: &ErrorParameter| existing.name() == parameter.name())
+    if !self.parameters
+            .iter()
+            .any(|existing: &ErrorParameter| existing.name() == parameter.name())
     {
-      self.parameters.push(parameter);
+      self.parameters
+          .push(parameter);
     }
   }
 
@@ -99,7 +101,12 @@ impl DbError {
 
 impl fmt::Display for DbError {
   fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-    write!(formatter, "{} :: [{}] {}", self.place_id, self.code.number(), self.message)?;
+    write!(formatter,
+           "{} :: [{}] {}",
+           self.place_id,
+           self.code
+               .number(),
+           self.message)?;
     for parameter in &self.parameters {
       match parameter {
         ErrorParameter::Path { name, value } => write!(formatter, "; {name}: {}", value.display())?,
@@ -114,10 +121,9 @@ impl fmt::Display for DbError {
 
 impl Error for DbError {
   fn source(&self) -> Option<&(dyn Error + 'static)> {
-    self
-      .source
-      .as_deref()
-      .map(|error: &(dyn Error + Send + Sync + 'static)| error as &(dyn Error + 'static))
+    self.source
+        .as_deref()
+        .map(|error: &(dyn Error + Send + Sync + 'static)| error as &(dyn Error + 'static))
   }
 }
 
@@ -129,7 +135,7 @@ pub fn find_db_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a DbError
       return Some(found);
     }
     if let Some(error) = cause.downcast_ref::<io::Error>()
-      && let Some(inner) = error.get_ref()
+       && let Some(inner) = error.get_ref()
     {
       current = Some(inner);
       continue;

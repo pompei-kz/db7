@@ -5,5 +5,7 @@
 use std::process::{Command, Output};
 
 pub(super) fn db7(args: &[&str]) -> Output {
-  Command::new(env!("CARGO_BIN_EXE_db7")).args(args).output().expect("launch db7")
+  Command::new(env!("CARGO_BIN_EXE_db7")).args(args)
+                                         .output()
+                                         .expect("launch db7")
 }

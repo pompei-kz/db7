@@ -55,71 +55,72 @@ pub(crate) struct DatabaseState {
 impl OperationDatabase {
   /// Принимает монопольно открытое хранилище транзакций и использует его зеркало.
   pub fn new(transactions: TransactionStore) -> Self {
-    Self {
-      cache: transactions.segment_cache().clone(),
-      state: AsyncMutex::new(DatabaseState {
-        transactions,
-        tables: BTreeMap::new(),
-        roots: BTreeMap::new(),
-        revoked: BTreeSet::new(),
-        snapshots: BTreeMap::new(),
-        next_snapshot: 0,
-      }),
-    }
+    Self { cache: transactions.segment_cache()
+                              .clone(),
+           state: AsyncMutex::new(DatabaseState { transactions,
+                                                  tables: BTreeMap::new(),
+                                                  roots: BTreeMap::new(),
+                                                  revoked: BTreeSet::new(),
+                                                  snapshots: BTreeMap::new(),
+                                                  next_snapshot: 0 }) }
   }
 
   /// Возвращает общие параметры БД.
   pub fn database(&self) -> &Database {
-    self.cache.database()
+    self.cache
+        .database()
   }
 
   /// Передаёт открытую таблицу в общий реестр операционных.
   pub async fn register_table(&self, table: PhysicalTable) -> io::Result<()> {
     if !table.has_row_versions() {
-      return Err(db7_err::with_parameter(
-        db7_err::new(
-          p!(yKir5wXGgR),
-          db7_err::ErrorCode::TableHasNoRowVersionHeaders,
-          io::ErrorKind::InvalidInput,
-          "table has no row version headers",
-        ),
-        db7_err::ErrorParameter::Unsigned { name: "table_id", value: table.id().get().into() },
-      ));
+      return Err(db7_err::with_parameter(db7_err::new(p!(yKir5wXGgR),
+                                                      db7_err::ErrorCode::TableHasNoRowVersionHeaders,
+                                                      io::ErrorKind::InvalidInput,
+                                                      "table has no row version headers"),
+                                         db7_err::ErrorParameter::Unsigned { name: "table_id",
+                                                                             value: table.id()
+                                                                                         .get()
+                                                                                         .into() }));
     }
     if !Arc::ptr_eq(table.segment_cache(), &self.cache) {
-      return Err(db7_err::with_parameter(
-        db7_err::new(
-          p!(wRx67lKcFb),
-          db7_err::ErrorCode::TableUsesAnotherSegmentCache,
-          io::ErrorKind::InvalidInput,
-          "table uses another segment cache",
-        ),
-        db7_err::ErrorParameter::Unsigned { name: "table_id", value: table.id().get().into() },
-      ));
+      return Err(db7_err::with_parameter(db7_err::new(p!(wRx67lKcFb),
+                                                      db7_err::ErrorCode::TableUsesAnotherSegmentCache,
+                                                      io::ErrorKind::InvalidInput,
+                                                      "table uses another segment cache"),
+                                         db7_err::ErrorParameter::Unsigned { name: "table_id",
+                                                                             value: table.id()
+                                                                                         .get()
+                                                                                         .into() }));
     }
     let table_id: DataLineId = table.id();
-    let mut state: async_lock::MutexGuard<'_, DatabaseState> = self.state.lock().await;
-    let entry: std::collections::btree_map::Entry<'_, DataLineId, PhysicalTable> = state.tables.entry(table_id);
+    let mut state: async_lock::MutexGuard<'_, DatabaseState> = self.state
+                                                                   .lock()
+                                                                   .await;
+    let entry: std::collections::btree_map::Entry<'_, DataLineId, PhysicalTable> = state.tables
+                                                                                        .entry(table_id);
     if let std::collections::btree_map::Entry::Vacant(entry) = entry {
       entry.insert(table);
       Ok(())
     } else {
-      Err(db7_err::with_parameter(
-        db7_err::new(
-          p!(OEYVml0Pum),
-          db7_err::ErrorCode::TableIsAlreadyRegistered,
-          io::ErrorKind::AlreadyExists,
-          "table is already registered",
-        ),
-        db7_err::ErrorParameter::Unsigned { name: "table_id", value: table_id.get().into() },
-      ))
+      Err(db7_err::with_parameter(db7_err::new(p!(OEYVml0Pum),
+                                               db7_err::ErrorCode::TableIsAlreadyRegistered,
+                                               io::ErrorKind::AlreadyExists,
+                                               "table is already registered"),
+                                  db7_err::ErrorParameter::Unsigned { name: "table_id",
+                                                                      value: table_id.get()
+                                                                                     .into() }))
     }
   }
 
   /// Сбрасывает все сегменты БД под общим барьером изменений.
   pub async fn flush(&self) -> io::Result<()> {
-    let _state: async_lock::MutexGuard<'_, DatabaseState> = self.state.lock().await;
-    self.cache.flush_all().await
+    let _state: async_lock::MutexGuard<'_, DatabaseState> = self.state
+                                                                .lock()
+                                                                .await;
+    self.cache
+        .flush_all()
+        .await
   }
 }
 
@@ -150,52 +151,60 @@ struct Registry {
 impl OperationContextManager {
   /// Создаёт отдельную операционную для задачи сервера.
   pub fn create(&self, database: Arc<OperationDatabase>) -> OperationContextHandle {
-    let mut registry: MutexGuard<'_, Registry> = self.registry.lock().expect("operation context registry poisoned");
+    let mut registry: MutexGuard<'_, Registry> = self.registry
+                                                     .lock()
+                                                     .expect("operation context registry poisoned");
     let id: OperationContextId = registry.next_id;
-    registry.next_id = id.checked_add(1).expect("operation context ID exhausted");
+    registry.next_id = id.checked_add(1)
+                         .expect("operation context ID exhausted");
     let context: OperationContextHandle = Arc::new(AsyncMutex::new(OperationContext::new(id, database)));
-    registry.contexts.insert(id, context.clone());
+    registry.contexts
+            .insert(id, context.clone());
     context
   }
 
   /// Выполняет запрос в отдельной операционной. Прерванная задача оставляет её в очереди очистки.
-  pub async fn execute<T>(
-    &self,
-    database: Arc<OperationDatabase>,
-    request: impl AsyncFnOnce(&mut OperationContext) -> io::Result<T>,
-  ) -> io::Result<T> {
-    self.reap_abandoned().await?;
-    let database_root: std::path::PathBuf = database.database().root().to_path_buf();
+  pub async fn execute<T>(&self,
+                          database: Arc<OperationDatabase>,
+                          request: impl AsyncFnOnce(&mut OperationContext) -> io::Result<T>)
+                          -> io::Result<T> {
+    self.reap_abandoned()
+        .await?;
+    let database_root: std::path::PathBuf = database.database()
+                                                    .root()
+                                                    .to_path_buf();
     let context: OperationContextHandle = self.create(database);
-    let mut operation: OperationContextGuard<'_> = context.lock().await;
+    let mut operation: OperationContextGuard<'_> = context.lock()
+                                                          .await;
     let mut cleanup: RequestCleanup<'_> = RequestCleanup { manager: self, id: Some(operation.id()) };
-    let result: io::Result<T> = request(&mut operation).await.map_err(|error: io::Error| {
-      db7_err::with_parameters(
-        db7_err::with_operation(p!(E4q3Pm7rYD), error, "выполнение запроса в операционной"),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "context_id", value: operation.id() },
-          db7_err::ErrorParameter::Path { name: "database_root", value: database_root },
-        ],
-      )
-    });
+    let result: io::Result<T> =
+      request(&mut operation).await
+                             .map_err(|error: io::Error| {
+                               db7_err::with_parameters(db7_err::with_operation(p!(E4q3Pm7rYD), error, "выполнение запроса в операционной"),
+                                                        [db7_err::ErrorParameter::Unsigned { name: "context_id", value: operation.id() },
+                                                         db7_err::ErrorParameter::Path { name: "database_root", value: database_root }])
+                             });
     drop(operation);
-    self.close(cleanup.id.expect("registered context")).await?;
+    self.close(cleanup.id
+                      .expect("registered context"))
+        .await?;
     cleanup.id = None;
     result
   }
 
   /// Закрывает операционные отменённых задач. Сервер может вызвать при завершении работы.
   pub async fn reap_abandoned(&self) -> io::Result<()> {
-    let ids: Vec<OperationContextId> = self
-      .registry
-      .lock()
-      .expect("operation context registry poisoned")
-      .abandoned
-      .iter()
-      .copied()
-      .collect();
+    let ids: Vec<OperationContextId> = self.registry
+                                           .lock()
+                                           .expect("operation context registry poisoned")
+                                           .abandoned
+                                           .iter()
+                                           .copied()
+                                           .collect();
     for id in ids {
-      match self.close(id).await {
+      match self.close(id)
+                .await
+      {
         Ok(()) => (),
         Err(error) if error.kind() == io::ErrorKind::NotFound => (),
         Err(error) => return Err(error),
@@ -207,28 +216,30 @@ impl OperationContextManager {
   /// Закрывает операционную после успешной отмены незавершённых изменений.
   /// При ошибке операционная остаётся в реестре для повторной очистки.
   pub async fn close(&self, id: OperationContextId) -> io::Result<()> {
-    let context: OperationContextHandle = self
-      .registry
-      .lock()
-      .expect("operation context registry poisoned")
-      .contexts
-      .get(&id)
-      .cloned()
-      .ok_or_else(|| {
-        db7_err::with_parameter(
-          db7_err::new(
-            p!(J5fjICovKx),
-            db7_err::ErrorCode::UnknownOperationContext,
-            io::ErrorKind::NotFound,
-            "unknown operation context",
-          ),
-          db7_err::ErrorParameter::Unsigned { name: "context_id", value: id },
-        )
-      })?;
-    context.lock().await.close().await?;
-    let mut registry: MutexGuard<'_, Registry> = self.registry.lock().expect("operation context registry poisoned");
-    registry.contexts.remove(&id);
-    registry.abandoned.remove(&id);
+    let context: OperationContextHandle = self.registry
+                                              .lock()
+                                              .expect("operation context registry poisoned")
+                                              .contexts
+                                              .get(&id)
+                                              .cloned()
+                                              .ok_or_else(|| {
+                                                db7_err::with_parameter(db7_err::new(p!(J5fjICovKx),
+                                                                                     db7_err::ErrorCode::UnknownOperationContext,
+                                                                                     io::ErrorKind::NotFound,
+                                                                                     "unknown operation context"),
+                                                                        db7_err::ErrorParameter::Unsigned { name: "context_id", value: id })
+                                              })?;
+    context.lock()
+           .await
+           .close()
+           .await?;
+    let mut registry: MutexGuard<'_, Registry> = self.registry
+                                                     .lock()
+                                                     .expect("operation context registry poisoned");
+    registry.contexts
+            .remove(&id);
+    registry.abandoned
+            .remove(&id);
     Ok(())
   }
 }
@@ -247,9 +258,15 @@ struct RequestCleanup<'a> {
 impl Drop for RequestCleanup<'_> {
   fn drop(&mut self) {
     if let Some(id) = self.id {
-      let mut registry: MutexGuard<'_, Registry> = self.manager.registry.lock().expect("operation context registry poisoned");
-      if registry.contexts.contains_key(&id) {
-        registry.abandoned.insert(id);
+      let mut registry: MutexGuard<'_, Registry> = self.manager
+                                                       .registry
+                                                       .lock()
+                                                       .expect("operation context registry poisoned");
+      if registry.contexts
+                 .contains_key(&id)
+      {
+        registry.abandoned
+                .insert(id);
       }
     }
   }

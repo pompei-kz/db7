@@ -24,40 +24,70 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 2048, fs.clone()));
 
-  let expected_structure: PathBuf = fs.directory().join("75.struct");
+  let expected_structure: PathBuf = fs.directory()
+                                      .join("75.struct");
 
   //
   //
   let mut table: PhysicalTable = PhysicalTable::create(fs.directory(), DataLineId::new(75), options(), cache.clone()).await?;
   let structure_path: PathBuf = table.structure_path();
-  let initial_head: Option<SegmentIndex> = table.line().free_head(Data)?;
-  let segment_path: PathBuf = table.line().key(table.line().set_position(Data)?, SegmentIndex(0)).path;
+  let initial_head: Option<SegmentIndex> = table.line()
+                                                .free_head(Data)?;
+  let segment_path: PathBuf = table.line()
+                                   .key(table.line()
+                                             .set_position(Data)?,
+                                        SegmentIndex(0))
+                                   .path;
   let mut allocated: Vec<SegmentIndex> = Vec::new();
   for set in [Data, Appendix] {
     for _ in 0..3 {
-      allocated.push(table.allocate_segment(set).await?);
+      allocated.push(table.allocate_segment(set)
+                          .await?);
     }
   }
-  let data_size: u64 = fs.open(&fs.directory().join("75.0"), FileMode::Read)?.size_bytes()?;
-  let appendix_size: u64 = fs.open(&fs.directory().join("75.appendix.1"), FileMode::Read)?.size_bytes()?;
-  table.release_segment(Data, SegmentIndex(0)).await?;
-  table.release_segment(Data, SegmentIndex(2)).await?;
-  table.release_segment(Appendix, SegmentIndex(1)).await?;
-  let duplicate_release: io::Result<()> = table.release_segment(Data, SegmentIndex(2)).await;
-  table.flush().await?;
+  let data_size: u64 = fs.open(&fs.directory()
+                                  .join("75.0"),
+                               FileMode::Read)?
+                         .size_bytes()?;
+  let appendix_size: u64 = fs.open(&fs.directory()
+                                      .join("75.appendix.1"),
+                                   FileMode::Read)?
+                             .size_bytes()?;
+  table.release_segment(Data, SegmentIndex(0))
+       .await?;
+  table.release_segment(Data, SegmentIndex(2))
+       .await?;
+  table.release_segment(Appendix, SegmentIndex(1))
+       .await?;
+  let duplicate_release: io::Result<()> = table.release_segment(Data, SegmentIndex(2))
+                                               .await;
+  table.flush()
+       .await?;
   drop(table);
 
-  let meta: Vec<u8> = fs.read(fs.directory().join("75.meta"))?;
+  let meta: Vec<u8> = fs.read(fs.directory()
+                                .join("75.meta"))?;
   let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), DataLineId::new(75), cache).await?;
-  let reused: [SegmentIndex; 3] = [
-    table.allocate_segment(Data).await?,
-    table.allocate_segment(Appendix).await?,
-    table.allocate_segment(Data).await?,
-  ];
-  let data_size_after_reuse: u64 = fs.open(&fs.directory().join("75.1"), FileMode::Read)?.size_bytes()?;
-  let appendix_size_after_reuse: u64 = fs.open(&fs.directory().join("75.appendix.0"), FileMode::Read)?.size_bytes()?;
-  let extended: SegmentIndex = table.allocate_segment(Data).await?;
-  let data_size_after_extension: u64 = fs.open(&fs.directory().join("75.1"), FileMode::Read)?.size_bytes()?;
+  let reused: [SegmentIndex; 3] = [table.allocate_segment(Data)
+                                        .await?,
+                                   table.allocate_segment(Appendix)
+                                        .await?,
+                                   table.allocate_segment(Data)
+                                        .await?];
+  let data_size_after_reuse: u64 = fs.open(&fs.directory()
+                                              .join("75.1"),
+                                           FileMode::Read)?
+                                     .size_bytes()?;
+  let appendix_size_after_reuse: u64 = fs.open(&fs.directory()
+                                                  .join("75.appendix.0"),
+                                               FileMode::Read)?
+                                         .size_bytes()?;
+  let extended: SegmentIndex = table.allocate_segment(Data)
+                                    .await?;
+  let data_size_after_extension: u64 = fs.open(&fs.directory()
+                                                  .join("75.1"),
+                                               FileMode::Read)?
+                                         .size_bytes()?;
   //
   //
 
@@ -93,34 +123,36 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
     let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
     let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, size, fs.clone()));
 
-    let mut table: PhysicalTable = PhysicalTable::create(
-      fs.directory(),
-      DataLineId::new(75),
-      LineOptions { segment_size_bytes: size as u32, ..options() },
-      cache.clone(),
-    )
-    .await?;
-    let index: SegmentIndex = table.allocate_segment(Data).await?;
+    let mut table: PhysicalTable = PhysicalTable::create(fs.directory(),
+                                                         DataLineId::new(75),
+                                                         LineOptions { segment_size_bytes: size as u32, ..options() },
+                                                         cache.clone()).await?;
+    let index: SegmentIndex = table.allocate_segment(Data)
+                                   .await?;
 
     let large: Vec<u8> = vec![7; size / 2 + 10];
     let oversized: Vec<u8> = vec![0; size];
 
     //
     //
-    table.write_tuples(Data, index, &[b"first", &large, b"last"]).await?;
-    let release: io::Result<()> = table.release_segment(Data, index).await;
-    let oversized_write: io::Result<()> = table.write_tuples(Data, index, &[&oversized]).await;
-    table.flush().await?;
+    table.write_tuples(Data, index, &[b"first", &large, b"last"])
+         .await?;
+    let release: io::Result<()> = table.release_segment(Data, index)
+                                       .await;
+    let oversized_write: io::Result<()> = table.write_tuples(Data, index, &[&oversized])
+                                               .await;
+    table.flush()
+         .await?;
     drop(table);
     let table: PhysicalTable = PhysicalTable::open(fs.directory(), DataLineId::new(75), cache).await?;
-    let (count, tuples): (usize, [Option<Vec<u8>>; 4]) = table
-      .read_segment(Data, index, |segment: crate::Segment<'_>| {
-        (
-          segment.tuple_count(),
-          [0, 1, 2, 3].map(|i: usize| segment.tuple(i).map(<[u8]>::to_vec)),
-        )
-      })
-      .await?;
+    let (count, tuples): (usize, [Option<Vec<u8>>; 4]) = table.read_segment(Data, index, |segment: crate::Segment<'_>| {
+                                                                (segment.tuple_count(),
+                                                                 [0, 1, 2, 3].map(|i: usize| {
+                                                                               segment.tuple(i)
+                                                                                      .map(<[u8]>::to_vec)
+                                                                             }))
+                                                              })
+                                                              .await?;
     //
     //
 
@@ -128,10 +160,9 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
     assert!(oversized_write.is_err());
 
     assert_eq!(count, 3);
-    assert_eq!(
-      tuples.each_ref().map(|tuple: &Option<Vec<u8>>| tuple.as_deref()),
-      [Some(b"first".as_slice()), Some(large.as_slice()), Some(b"last".as_slice()), None]
-    );
+    assert_eq!(tuples.each_ref()
+                     .map(|tuple: &Option<Vec<u8>>| tuple.as_deref()),
+               [Some(b"first".as_slice()), Some(large.as_slice()), Some(b"last".as_slice()), None]);
   }
   Ok(())
 }
@@ -146,19 +177,24 @@ async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated
 
   let mut table: PhysicalTable = PhysicalTable::create(fs.directory(), DataLineId::new(4), options(), cache.clone()).await?;
   for _ in 0..3 {
-    table.allocate_segment(Data).await?;
+    table.allocate_segment(Data)
+         .await?;
   }
-  table.release_segment(Data, SegmentIndex(0)).await?;
-  table.release_segment(Data, SegmentIndex(2)).await?;
+  table.release_segment(Data, SegmentIndex(0))
+       .await?;
+  table.release_segment(Data, SegmentIndex(2))
+       .await?;
   drop(table);
 
   // Simulates a synced free header with a stale head, and a bad next pointer at segment 0.
-  let meta_path: PathBuf = fs.directory().join("4.meta");
+  let meta_path: PathBuf = fs.directory()
+                             .join("4.meta");
   let mut meta: Vec<u8> = fs.read(&meta_path)?;
   meta[13..21].copy_from_slice(&0u64.to_le_bytes());
   fs.write(meta_path, meta)?;
 
-  let file: PathBuf = fs.directory().join("4.0");
+  let file: PathBuf = fs.directory()
+                        .join("4.0");
   let mut bytes: Vec<u8> = fs.read(&file)?;
   bytes[1..9].copy_from_slice(&0u64.to_le_bytes());
   fs.write(file, bytes)?;
@@ -166,11 +202,12 @@ async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated
   //
   //
   let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), DataLineId::new(4), cache).await?;
-  let allocated: [SegmentIndex; 3] = [
-    table.allocate_segment(Data).await?,
-    table.allocate_segment(Data).await?,
-    table.allocate_segment(Data).await?,
-  ];
+  let allocated: [SegmentIndex; 3] = [table.allocate_segment(Data)
+                                           .await?,
+                                      table.allocate_segment(Data)
+                                           .await?,
+                                      table.allocate_segment(Data)
+                                           .await?];
   //
   //
 
@@ -190,11 +227,16 @@ async fn open__rejects_simultaneous_ownership_and_truncated_meta() -> io::Result
 
   //
   //
-  let duplicate_error: Option<io::Error> = PhysicalTable::open(fs.directory().join("."), DataLineId::new(1), cache.clone())
-    .await
-    .err();
+  let duplicate_error: Option<io::Error> = PhysicalTable::open(fs.directory()
+                                                                 .join("."),
+                                                               DataLineId::new(1),
+                                                               cache.clone()).await
+                                                                             .err();
   drop(table);
-  fs.open(&fs.directory().join("1.meta"), FileMode::Write)?.set_len(21)?;
+  fs.open(&fs.directory()
+             .join("1.meta"),
+          FileMode::Write)?
+    .set_len(21)?;
   let truncated: io::Result<PhysicalTable> = PhysicalTable::open(fs.directory(), DataLineId::new(1), cache).await;
   //
   //
@@ -207,13 +249,11 @@ async fn open__rejects_simultaneous_ownership_and_truncated_meta() -> io::Result
 /// Проверяет соответствие кодов порядка байтов формату метаданных и отказ при неизвестном коде.
 #[test]
 fn metadata_preserves_byte_order_codes() -> io::Result<()> {
-  let meta: super::DataLineMeta = super::DataLineMeta {
-    struct_type: 1,
-    segment_size_bytes: 1024,
-    segment_count_on_file: 2,
-    data_byte_order: db7_common::ByteOrder::LittleEndian,
-    segment_header_size_bytes: 12,
-  };
+  let meta: super::DataLineMeta = super::DataLineMeta { struct_type: 1,
+                                                        segment_size_bytes: 1024,
+                                                        segment_count_on_file: 2,
+                                                        data_byte_order: db7_common::ByteOrder::LittleEndian,
+                                                        segment_header_size_bytes: 12 };
 
   //
   //
@@ -227,10 +267,8 @@ fn metadata_preserves_byte_order_codes() -> io::Result<()> {
 
   assert_eq!(little[10], 0);
   assert_eq!(big[10], 1);
-  assert_eq!(
-    super::DataLineMeta::decode(little)?.data_byte_order,
-    db7_common::ByteOrder::LittleEndian
-  );
+  assert_eq!(super::DataLineMeta::decode(little)?.data_byte_order,
+             db7_common::ByteOrder::LittleEndian);
   assert_eq!(super::DataLineMeta::decode(big)?.data_byte_order, db7_common::ByteOrder::BigEndian);
 
   assert_eq!(error.kind(), io::ErrorKind::InvalidData);

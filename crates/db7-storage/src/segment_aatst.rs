@@ -13,22 +13,17 @@ fn decode__reports_sizes_for_short_segment() {
 
   //
   //
-  let error: io::Error = Segment::decode(&bytes, header_size, false).err().unwrap();
+  let error: io::Error = Segment::decode(&bytes, header_size, false).err()
+                                                                    .unwrap();
   //
   //
 
   let detail: &db7_err::DbError = db7_err::find_db_error(&error).unwrap();
   assert_eq!(detail.code(), db7_err::ErrorCode::ShortSegment);
-  assert!(
-    detail
-      .parameters()
-      .contains(&db7_err::ErrorParameter::Unsigned { name: "actual_size", value: 4 })
-  );
-  assert!(
-    detail
-      .parameters()
-      .contains(&db7_err::ErrorParameter::Unsigned { name: "required_size", value: 11 })
-  );
+  assert!(detail.parameters()
+                .contains(&db7_err::ErrorParameter::Unsigned { name: "actual_size", value: 4 }));
+  assert!(detail.parameters()
+                .contains(&db7_err::ErrorParameter::Unsigned { name: "required_size", value: 11 }));
 }
 
 /// Проверяет смещение и значение ненулевого байта в резерве заголовка.
@@ -41,20 +36,15 @@ fn decode__reports_nonzero_reserved_byte() {
 
   //
   //
-  let error: io::Error = SegmentHeader_DATA::decode(&bytes, 2).err().unwrap();
+  let error: io::Error = SegmentHeader_DATA::decode(&bytes, 2).err()
+                                                              .unwrap();
   //
   //
 
   let detail: &db7_err::DbError = db7_err::find_db_error(&error).unwrap();
   assert_eq!(detail.code(), db7_err::ErrorCode::InvalidSegmentHeaderReserve);
-  assert!(
-    detail
-      .parameters()
-      .contains(&db7_err::ErrorParameter::Unsigned { name: "offset", value: 9 })
-  );
-  assert!(
-    detail
-      .parameters()
-      .contains(&db7_err::ErrorParameter::Unsigned { name: "value", value: 7 })
-  );
+  assert!(detail.parameters()
+                .contains(&db7_err::ErrorParameter::Unsigned { name: "offset", value: 9 }));
+  assert!(detail.parameters()
+                .contains(&db7_err::ErrorParameter::Unsigned { name: "value", value: 7 }));
 }

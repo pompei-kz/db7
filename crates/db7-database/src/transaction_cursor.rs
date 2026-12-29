@@ -82,15 +82,12 @@ impl TransactionCursor {
     let mut latest: Option<Self> = None;
     for index in 0..2u64 {
       let mut bytes: [u8; SLOT_BYTES] = [0; SLOT_BYTES];
-      match file.read_exact_at((index + 1) * STRIDE, &mut bytes).map_err(|error: io::Error| {
-        db7_err::with_parameters(
-          db7_err::with_place(p!(KQuluPYCae), error),
-          [
-            db7_err::ErrorParameter::Unsigned { name: "slot", value: index },
-            db7_err::ErrorParameter::Unsigned { name: "offset", value: (index + 1) * STRIDE },
-          ],
-        )
-      }) {
+      match file.read_exact_at((index + 1) * STRIDE, &mut bytes)
+                .map_err(|error: io::Error| {
+                  db7_err::with_parameters(db7_err::with_place(p!(KQuluPYCae), error),
+                                           [db7_err::ErrorParameter::Unsigned { name: "slot", value: index },
+                                            db7_err::ErrorParameter::Unsigned { name: "offset", value: (index + 1) * STRIDE }])
+                }) {
         Ok(()) => (),
         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => continue,
         Err(error) => return Err(error),
@@ -103,8 +100,8 @@ impl TransactionCursor {
       let data: CursorPayload_DATA = raw.convert();
       let cursor: Self = Self { generation: data.generation, epoch: data.epoch, last: data.last, overlapping: data.overlapping == 1 };
       if cursor.generation % 2 != index
-        || data.overlapping > 1
-        || (cursor.overlapping && (cursor.epoch == 0 || u64::from(cursor.last) * 10 >= 3 * (1u64 << 32)))
+         || data.overlapping > 1
+         || (cursor.overlapping && (cursor.epoch == 0 || u64::from(cursor.last) * 10 >= 3 * (1u64 << 32)))
       {
         continue;
       }
@@ -117,32 +114,23 @@ impl TransactionCursor {
 
   /// Публикует и синхронизирует выбранное поколение курсора.
   pub fn store(self, file: &dyn StorageFile) -> io::Result<()> {
-    let payload: CursorPayload_DATA = CursorPayload_DATA {
-      magic: *b"DB7E",
-      generation: self.generation,
-      epoch: self.epoch,
-      last: self.last,
-      overlapping: u8::from(self.overlapping),
-    }
-    .convert();
+    let payload: CursorPayload_DATA = CursorPayload_DATA { magic: *b"DB7E",
+                                                           generation: self.generation,
+                                                           epoch: self.epoch,
+                                                           last: self.last,
+                                                           overlapping: u8::from(self.overlapping) }.convert();
     let record: CursorRecord_DATA = CursorRecord_DATA { payload, checksum: ORDER.convert_u32(crc32(bytemuck::bytes_of(&payload))) };
-    file
-      .write_all_at((1 + self.generation % 2) * STRIDE, bytemuck::bytes_of(&record))
-      .map_err(|error: io::Error| {
-        db7_err::with_parameters(
-          db7_err::with_place(p!(oZMMa9P0k4), error),
-          [
-            db7_err::ErrorParameter::Unsigned { name: "generation", value: self.generation },
-            db7_err::ErrorParameter::Unsigned { name: "offset", value: (1 + self.generation % 2) * STRIDE },
-          ],
-        )
-      })?;
-    file.sync_all().map_err(|error: io::Error| {
-      db7_err::with_parameter(
-        db7_err::with_place(p!(lfJ5YDUfk8), error),
-        db7_err::ErrorParameter::Unsigned { name: "generation", value: self.generation },
-      )
-    })
+    file.write_all_at((1 + self.generation % 2) * STRIDE, bytemuck::bytes_of(&record))
+        .map_err(|error: io::Error| {
+          db7_err::with_parameters(db7_err::with_place(p!(oZMMa9P0k4), error),
+                                   [db7_err::ErrorParameter::Unsigned { name: "generation", value: self.generation },
+                                    db7_err::ErrorParameter::Unsigned { name: "offset", value: (1 + self.generation % 2) * STRIDE }])
+        })?;
+    file.sync_all()
+        .map_err(|error: io::Error| {
+          db7_err::with_parameter(db7_err::with_place(p!(lfJ5YDUfk8), error),
+                                  db7_err::ErrorParameter::Unsigned { name: "generation", value: self.generation })
+        })
   }
 }
 

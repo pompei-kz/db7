@@ -10,9 +10,9 @@ use std::io::{self, Write};
 ///
 /// Возвращает ошибку записи или сброса буфера.
 pub fn run(output: &mut impl Write) -> io::Result<()> {
-  writeln!(output, "Клиент db7. Подключений нет.")
-    .map_err(|error: io::Error| db7_err::with_operation(p!(WZsF2EeWEr), error, "запись состояния клиента"))?;
-  output
-    .flush()
-    .map_err(|error: io::Error| db7_err::with_operation(p!(WcS2izM1Pe), error, "сброс вывода клиента"))
+  writeln!(output, "Клиент db7. Подключений нет.").map_err(|error: io::Error| {
+                                                    db7_err::with_operation(p!(WZsF2EeWEr), error, "запись состояния клиента")
+                                                  })?;
+  output.flush()
+        .map_err(|error: io::Error| db7_err::with_operation(p!(WcS2izM1Pe), error, "сброс вывода клиента"))
 }

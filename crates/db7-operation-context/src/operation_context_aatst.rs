@@ -34,26 +34,26 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
     let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
     let _wal: Wal = Wal::create_for_database(WalOptions { segment_size_bytes: 1024, ..WalOptions::default() }, cache.clone()).await?;
 
-    let mut transactions: TransactionStore = TransactionStore::create(
-      cache.clone(),
-      TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() },
-    )
-        .await?;
-    let mut table: PhysicalTable = PhysicalTable::create(
-      root,
-      data_line_id,
-      LineOptions { segment_size_bytes: 1024, ..LineOptions::default() },
-      cache,
-    )
-        .await?;
+    let mut transactions: TransactionStore = TransactionStore::create(cache.clone(),
+                                                                      TransactionOptions { segment_size_bytes: 1024,
+                                                                                           ..TransactionOptions::default() }).await?;
+    let mut table: PhysicalTable = PhysicalTable::create(root,
+                                                         data_line_id,
+                                                         LineOptions { segment_size_bytes: 1024, ..LineOptions::default() },
+                                                         cache).await?;
 
     fs.write(table.structure_path(), two_int_columns().encode()?)?;
 
-    let creator: TransactionShortId = transactions.begin_short(None).await?;
-    table.append(creator, &int_pair(10, -20)?).await?;
-    table.append(creator, &int_pair(30, 40)?).await?;
-    table.flush().await?;
-    transactions.set_state_short(creator, TransactionState::Committed).await?;
+    let creator: TransactionShortId = transactions.begin_short(None)
+                                                  .await?;
+    table.append(creator, &int_pair(10, -20)?)
+         .await?;
+    table.append(creator, &int_pair(30, 40)?)
+         .await?;
+    table.flush()
+         .await?;
+    transactions.set_state_short(creator, TransactionState::Committed)
+                .await?;
   }
 
   // Подготовка 2. Открываем подготовленные файлы через новое зеркало и создаём операционную.
@@ -64,31 +64,46 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   let table: PhysicalTable = PhysicalTable::open(root, data_line_id, cache).await?;
   let columns: Vec<ColumnType> = TableSchema::decode_columns(&fs.read(table.structure_path())?)?;
   let schema: TableSchema<'_> = TableSchema::new(&columns);
-  let order: ByteOrder = table.line().metadata().data_byte_order;
+  let order: ByteOrder = table.line()
+                              .metadata()
+                              .data_byte_order;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
-  db.register_table(table).await?;
+  db.register_table(table)
+    .await?;
 
   let manager: OperationContextManager = OperationContextManager::default();
   let context: OperationContextHandle = manager.create(db.clone());
-  let mut operation: OperationContextGuard<'_> = context.lock().await;
+  let mut operation: OperationContextGuard<'_> = context.lock()
+                                                        .await;
 
   //
   //
   operation.begin_transaction()?;
-  let snapshot: SnapshotId = operation.create_snapshot().await?;
-  let original_body: Vec<u8> = operation.read_row(snapshot, original).await?.expect("original row is visible");
-  let second_body: Vec<u8> = operation.read_row(snapshot, second).await?.expect("second row is visible");
+  let snapshot: SnapshotId = operation.create_snapshot()
+                                      .await?;
+  let original_body: Vec<u8> = operation.read_row(snapshot, original)
+                                        .await?
+                                        .expect("original row is visible");
+  let second_body: Vec<u8> = operation.read_row(snapshot, second)
+                                      .await?
+                                      .expect("second row is visible");
   let lazy: Option<TransactionShortId> = operation.transaction_id();
 
-  let replacement: RowVersionRef = operation.update_row(snapshot, original, &int_pair(10, -21)?).await?;
-  let tx: TransactionShortId = operation.transaction_id().expect("update allocates an ID");
-  operation.close_snapshot(snapshot).await?;
-  operation.commit_transaction().await?;
-  wal.checkpoint(async || Ok(())).await?;
+  let replacement: RowVersionRef = operation.update_row(snapshot, original, &int_pair(10, -21)?)
+                                            .await?;
+  let tx: TransactionShortId = operation.transaction_id()
+                                        .expect("update allocates an ID");
+  operation.close_snapshot(snapshot)
+           .await?;
+  operation.commit_transaction()
+           .await?;
+  wal.checkpoint(async || Ok(()))
+     .await?;
   drop(wal);
   let context_id: u64 = operation.id();
   drop(operation);
-  manager.close(context_id).await?;
+  manager.close(context_id)
+         .await?;
   drop(context);
   drop(db);
 
@@ -96,59 +111,57 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
 
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
   let table: PhysicalTable = PhysicalTable::open(root, data_line_id, cache.clone()).await?;
-  let (old_header, old_body): (RowVersionHeader_DATA, Vec<u8>) = table.read(original).await?;
-  let (new_header, new_body): (RowVersionHeader_DATA, Vec<u8>) = table.read(replacement).await?;
+  let (old_header, old_body): (RowVersionHeader_DATA, Vec<u8>) = table.read(original)
+                                                                      .await?;
+  let (new_header, new_body): (RowVersionHeader_DATA, Vec<u8>) = table.read(replacement)
+                                                                      .await?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
-  let committed: TransactionState = transactions.state_short(tx).await?;
+  let committed: TransactionState = transactions.state_short(tx)
+                                                .await?;
   let reopened: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
-  reopened.register_table(table).await?;
+  reopened.register_table(table)
+          .await?;
   let context: OperationContextHandle = manager.create(reopened);
-  let mut operation: OperationContextGuard<'_> = context.lock().await;
+  let mut operation: OperationContextGuard<'_> = context.lock()
+                                                        .await;
   operation.begin_transaction()?;
-  let snapshot: SnapshotId = operation.create_snapshot().await?;
-  let invisible: Option<Vec<u8>> = operation.read_row(snapshot, original).await?;
-  let visible: Option<Vec<u8>> = operation.read_row(snapshot, replacement).await?;
-  let unchanged: Option<Vec<u8>> = operation.read_row(snapshot, second).await?;
+  let snapshot: SnapshotId = operation.create_snapshot()
+                                      .await?;
+  let invisible: Option<Vec<u8>> = operation.read_row(snapshot, original)
+                                            .await?;
+  let visible: Option<Vec<u8>> = operation.read_row(snapshot, replacement)
+                                          .await?;
+  let unchanged: Option<Vec<u8>> = operation.read_row(snapshot, second)
+                                            .await?;
   let reopened_id: u64 = operation.id();
   drop(operation);
-  manager.close(reopened_id).await?;
+  manager.close(reopened_id)
+         .await?;
   //
   //
 
   assert_eq!(columns, [ColumnType::Int32; 2]);
-  assert_eq!(
-    schema.decode_tuple_body(order, &original_body)?,
-    [ColumnValue::Int32(10), ColumnValue::Int32(-20)]
-  );
-  assert_eq!(
-    schema.decode_tuple_body(order, &second_body)?,
-    [ColumnValue::Int32(30), ColumnValue::Int32(40)]
-  );
+  assert_eq!(schema.decode_tuple_body(order, &original_body)?,
+             [ColumnValue::Int32(10), ColumnValue::Int32(-20)]);
+  assert_eq!(schema.decode_tuple_body(order, &second_body)?,
+             [ColumnValue::Int32(30), ColumnValue::Int32(40)]);
   assert_eq!(lazy, None);
   assert_ne!(original, replacement);
   assert_eq!(committed, TransactionState::Committed);
 
-  assert_eq!(
-    schema.decode_tuple_body(order, &old_body)?,
-    [ColumnValue::Int32(10), ColumnValue::Int32(-20)]
-  );
+  assert_eq!(schema.decode_tuple_body(order, &old_body)?,
+             [ColumnValue::Int32(10), ColumnValue::Int32(-20)]);
   let invalidated_by: Option<TransactionShortId> = old_header.invalidated_by_transaction_id;
   assert_eq!(invalidated_by, Some(tx));
-  assert_eq!(
-    schema.decode_tuple_body(order, &new_body)?,
-    [ColumnValue::Int32(10), ColumnValue::Int32(-21)]
-  );
+  assert_eq!(schema.decode_tuple_body(order, &new_body)?,
+             [ColumnValue::Int32(10), ColumnValue::Int32(-21)]);
   let created_by: TransactionShortId = new_header.created_by_transaction_id;
   assert_eq!(created_by, tx);
   assert_eq!(invisible, None);
-  assert_eq!(
-    schema.decode_tuple_body(order, &visible.expect("replacement is visible"))?,
-    [ColumnValue::Int32(10), ColumnValue::Int32(-21)]
-  );
-  assert_eq!(
-    schema.decode_tuple_body(order, &unchanged.expect("second row is still visible"))?,
-    [ColumnValue::Int32(30), ColumnValue::Int32(40)]
-  );
+  assert_eq!(schema.decode_tuple_body(order, &visible.expect("replacement is visible"))?,
+             [ColumnValue::Int32(10), ColumnValue::Int32(-21)]);
+  assert_eq!(schema.decode_tuple_body(order, &unchanged.expect("second row is still visible"))?,
+             [ColumnValue::Int32(30), ColumnValue::Int32(40)]);
   Ok(())
 }
 
@@ -158,44 +171,37 @@ async fn reports_operation_context_and_missing_savepoint_parameters() -> io::Res
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
-  let transactions: TransactionStore = TransactionStore::create(
-    cache,
-    TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() },
-  )
-  .await?;
+  let transactions: TransactionStore = TransactionStore::create(cache,
+                                                                TransactionOptions { segment_size_bytes: 1024,
+                                                                                     ..TransactionOptions::default() }).await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
   let manager: OperationContextManager = OperationContextManager::default();
   let context: OperationContextHandle = manager.create(db);
-  let mut operation: OperationContextGuard<'_> = context.lock().await;
+  let mut operation: OperationContextGuard<'_> = context.lock()
+                                                        .await;
   let context_id: u64 = operation.id();
   operation.begin_transaction()?;
 
   //
   //
-  let duplicate: io::Error = operation.begin_transaction().unwrap_err();
-  let missing: io::Error = operation.rollback_to_savepoint("missing").await.unwrap_err();
+  let duplicate: io::Error = operation.begin_transaction()
+                                      .unwrap_err();
+  let missing: io::Error = operation.rollback_to_savepoint("missing")
+                                    .await
+                                    .unwrap_err();
   //
   //
 
   let duplicate: &db7_err::DbError = db7_err::find_db_error(&duplicate).unwrap();
   assert_eq!(duplicate.code(), db7_err::ErrorCode::OperationContextClosedOrAlreadyHasTransaction);
-  assert!(
-    duplicate
-      .parameters()
-      .contains(&db7_err::ErrorParameter::Unsigned { name: "context_id", value: context_id })
-  );
-  assert!(
-    duplicate
-      .parameters()
-      .contains(&db7_err::ErrorParameter::Unsigned { name: "scope_count", value: 1 })
-  );
+  assert!(duplicate.parameters()
+                   .contains(&db7_err::ErrorParameter::Unsigned { name: "context_id", value: context_id }));
+  assert!(duplicate.parameters()
+                   .contains(&db7_err::ErrorParameter::Unsigned { name: "scope_count", value: 1 }));
   let missing: &db7_err::DbError = db7_err::find_db_error(&missing).unwrap();
   assert_eq!(missing.code(), db7_err::ErrorCode::UnknownSavepoint);
-  assert!(
-    missing
-      .parameters()
-      .contains(&db7_err::ErrorParameter::Text { name: "savepoint", value: "missing".into() })
-  );
+  assert!(missing.parameters()
+                 .contains(&db7_err::ErrorParameter::Text { name: "savepoint", value: "missing".into() }));
   Ok(())
 }
 
@@ -206,15 +212,17 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   let root: &std::path::Path = fs.directory();
   let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
-  let mut transactions: TransactionStore = TransactionStore::create(
-    cache.clone(),
-    TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() },
-  )
-  .await?;
-  let aborted: TransactionShortId = transactions.begin_short(None).await?;
-  transactions.set_state_short(aborted, TransactionState::Aborted).await?;
-  let creator: TransactionShortId = transactions.begin_short(None).await?;
-  transactions.set_state_short(creator, TransactionState::Committed).await?;
+  let mut transactions: TransactionStore = TransactionStore::create(cache.clone(),
+                                                                    TransactionOptions { segment_size_bytes: 1024,
+                                                                                         ..TransactionOptions::default() }).await?;
+  let aborted: TransactionShortId = transactions.begin_short(None)
+                                                .await?;
+  transactions.set_state_short(aborted, TransactionState::Aborted)
+              .await?;
+  let creator: TransactionShortId = transactions.begin_short(None)
+                                                .await?;
+  transactions.set_state_short(creator, TransactionState::Committed)
+              .await?;
   drop(transactions);
 
   let cursor: Box<dyn StorageFile> = fs.open(&root.join("db.meta"), FileMode::ReadWrite)?;
@@ -222,26 +230,30 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   db7_database::TransactionCursor { last: u32::MAX, generation: previous.generation + 1, ..previous }.store(cursor.as_ref())?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
-  let mut table: PhysicalTable = PhysicalTable::create(
-    root,
-    DataLineId::new(75),
-    LineOptions { segment_size_bytes: 1024, ..LineOptions::default() },
-    cache,
-  )
-  .await?;
-  let obsolete: RowVersionRef = table.append(aborted, b"aborted").await?;
-  let address: RowVersionRef = table.append(creator, b"stable").await?;
-  db.register_table(table).await?;
+  let mut table: PhysicalTable = PhysicalTable::create(root,
+                                                       DataLineId::new(75),
+                                                       LineOptions { segment_size_bytes: 1024, ..LineOptions::default() },
+                                                       cache).await?;
+  let obsolete: RowVersionRef = table.append(aborted, b"aborted")
+                                     .await?;
+  let address: RowVersionRef = table.append(creator, b"stable")
+                                    .await?;
+  db.register_table(table)
+    .await?;
 
   let manager: OperationContextManager = OperationContextManager::default();
   let context: OperationContextHandle = manager.create(db.clone());
-  let mut operation: OperationContextGuard<'_> = context.lock().await;
+  let mut operation: OperationContextGuard<'_> = context.lock()
+                                                        .await;
   operation.begin_transaction()?;
-  let snapshot: SnapshotId = operation.create_snapshot().await?;
+  let snapshot: SnapshotId = operation.create_snapshot()
+                                      .await?;
   let old_context: OperationContextHandle = manager.create(db.clone());
-  let mut old_operation: OperationContextGuard<'_> = old_context.lock().await;
+  let mut old_operation: OperationContextGuard<'_> = old_context.lock()
+                                                                .await;
   old_operation.begin_transaction()?;
-  let old_snapshot: SnapshotId = old_operation.create_snapshot().await?;
+  let old_snapshot: SnapshotId = old_operation.create_snapshot()
+                                              .await?;
   db.state
     .lock()
     .await
@@ -252,29 +264,46 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
 
   //
   //
-  let hidden_before_cleanup: Option<Vec<u8>> = operation.read_row(snapshot, obsolete).await?;
-  let declined: io::Result<()> = db.maintain_transaction_ids(|_: &[DataLineId]| Ok(false)).await;
+  let hidden_before_cleanup: Option<Vec<u8>> = operation.read_row(snapshot, obsolete)
+                                                        .await?;
+  let declined: io::Result<()> = db.maintain_transaction_ids(|_: &[DataLineId]| Ok(false))
+                                   .await;
   db.maintain_transaction_ids(|ids: &[DataLineId]| Ok(ids == [DataLineId::new(75)]))
     .await?;
-  let visible: Option<Vec<u8>> = operation.read_row(snapshot, address).await?;
-  let revoked: io::Result<Option<Vec<u8>>> = old_operation.read_row(old_snapshot, address).await;
-  let revoked_transaction: io::Result<SnapshotId> = old_operation.create_snapshot().await;
-  old_operation.abort_transaction().await?;
-  operation.close_snapshot(snapshot).await?;
-  operation.commit_transaction().await?;
+  let visible: Option<Vec<u8>> = operation.read_row(snapshot, address)
+                                          .await?;
+  let revoked: io::Result<Option<Vec<u8>>> = old_operation.read_row(old_snapshot, address)
+                                                          .await;
+  let revoked_transaction: io::Result<SnapshotId> = old_operation.create_snapshot()
+                                                                 .await;
+  old_operation.abort_transaction()
+               .await?;
+  operation.close_snapshot(snapshot)
+           .await?;
+  operation.commit_transaction()
+           .await?;
 
   operation.begin_transaction()?;
-  let new: RowVersionRef = operation.insert_row(DataLineId::new(75), b"new").await?;
+  let new: RowVersionRef = operation.insert_row(DataLineId::new(75), b"new")
+                                    .await?;
   let reused: Option<TransactionShortId> = operation.transaction_id();
-  operation.commit_transaction().await?;
+  operation.commit_transaction()
+           .await?;
   operation.begin_transaction()?;
-  let later: SnapshotId = operation.create_snapshot().await?;
-  let hidden_after_reuse: Option<Vec<u8>> = operation.read_row(later, obsolete).await?;
+  let later: SnapshotId = operation.create_snapshot()
+                                   .await?;
+  let hidden_after_reuse: Option<Vec<u8>> = operation.read_row(later, obsolete)
+                                                     .await?;
 
-  let state: async_lock::MutexGuard<'_, crate::manager::DatabaseState> = db.state.lock().await;
-  let (header, _): (RowVersionHeader_DATA, Vec<u8>) = state.tables[&DataLineId::new(75)].read(address).await?;
-  let overlapping: bool = state.transactions.overlapping();
-  let epoch: u32 = state.transactions.epoch();
+  let state: async_lock::MutexGuard<'_, crate::manager::DatabaseState> = db.state
+                                                                           .lock()
+                                                                           .await;
+  let (header, _): (RowVersionHeader_DATA, Vec<u8>) = state.tables[&DataLineId::new(75)].read(address)
+                                                                                        .await?;
+  let overlapping: bool = state.transactions
+                               .overlapping();
+  let epoch: u32 = state.transactions
+                        .epoch();
   //
   //
 
@@ -284,7 +313,8 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   assert_eq!(epoch, 1);
   assert!(overlapping);
   let frozen_creator: TransactionShortId = header.created_by_transaction_id;
-  assert!(header.flags.created_by_transaction_id_frozen());
+  assert!(header.flags
+                .created_by_transaction_id_frozen());
   assert_eq!(frozen_creator, creator);
 
   assert_eq!(hidden_before_cleanup, None);
@@ -310,34 +340,54 @@ async fn preserves_snapshot_after_commit_and_hides_rolled_back_versions() -> io:
   let manager: OperationContextManager = OperationContextManager::default();
   let writer: OperationContextHandle = manager.create(db.clone());
   let reader: OperationContextHandle = manager.create(db);
-  let mut write: OperationContextGuard<'_> = writer.lock().await;
-  let mut read: OperationContextGuard<'_> = reader.lock().await;
+  let mut write: OperationContextGuard<'_> = writer.lock()
+                                                   .await;
+  let mut read: OperationContextGuard<'_> = reader.lock()
+                                                  .await;
   write.begin_transaction()?;
-  let old: RowVersionRef = write.insert_row(DataLineId::new(75), b"old").await?;
-  write.commit_transaction().await?;
+  let old: RowVersionRef = write.insert_row(DataLineId::new(75), b"old")
+                                .await?;
+  write.commit_transaction()
+       .await?;
 
   //
   //
   write.begin_transaction()?;
-  let write_snapshot: SnapshotId = write.create_snapshot().await?;
-  write.savepoint("before_change").await?;
-  write.begin_subtransaction().await?;
-  let aborted: RowVersionRef = write.update_row(write_snapshot, old, b"aborted").await?;
-  write.commit_subtransaction().await?;
-  write.rollback_to_savepoint("before_change").await?;
-  let restored: Option<Vec<u8>> = write.read_row(write_snapshot, old).await?;
+  let write_snapshot: SnapshotId = write.create_snapshot()
+                                        .await?;
+  write.savepoint("before_change")
+       .await?;
+  write.begin_subtransaction()
+       .await?;
+  let aborted: RowVersionRef = write.update_row(write_snapshot, old, b"aborted")
+                                    .await?;
+  write.commit_subtransaction()
+       .await?;
+  write.rollback_to_savepoint("before_change")
+       .await?;
+  let restored: Option<Vec<u8>> = write.read_row(write_snapshot, old)
+                                       .await?;
 
-  let new: RowVersionRef = write.update_row(write_snapshot, old, b"new").await?;
+  let new: RowVersionRef = write.update_row(write_snapshot, old, b"new")
+                                .await?;
   read.begin_transaction()?;
-  let concurrent: SnapshotId = read.create_snapshot().await?;
-  write.commit_transaction().await?;
+  let concurrent: SnapshotId = read.create_snapshot()
+                                   .await?;
+  write.commit_transaction()
+       .await?;
 
-  let previous: Option<Vec<u8>> = read.read_row(concurrent, old).await?;
-  let concurrent_new: Option<Vec<u8>> = read.read_row(concurrent, new).await?;
-  let later: SnapshotId = read.create_snapshot().await?;
-  let later_old: Option<Vec<u8>> = read.read_row(later, old).await?;
-  let later_new: Option<Vec<u8>> = read.read_row(later, new).await?;
-  let later_aborted: Option<Vec<u8>> = read.read_row(later, aborted).await?;
+  let previous: Option<Vec<u8>> = read.read_row(concurrent, old)
+                                      .await?;
+  let concurrent_new: Option<Vec<u8>> = read.read_row(concurrent, new)
+                                            .await?;
+  let later: SnapshotId = read.create_snapshot()
+                              .await?;
+  let later_old: Option<Vec<u8>> = read.read_row(later, old)
+                                       .await?;
+  let later_new: Option<Vec<u8>> = read.read_row(later, new)
+                                       .await?;
+  let later_aborted: Option<Vec<u8>> = read.read_row(later, aborted)
+                                           .await?;
   //
   //
 

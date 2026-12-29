@@ -65,9 +65,8 @@ impl Database {
   }
 
   fn absolute_root(root: &Path, file_system: &dyn FileSystem) -> io::Result<PathBuf> {
-    let canonical_root: PathBuf = file_system
-      .canonicalize_directory(root)
-      .map_err(|error: io::Error| db7_err::with_path(p!(BmnTWXvXyW), error, root))?;
+    let canonical_root: PathBuf = file_system.canonicalize_directory(root)
+                                             .map_err(|error: io::Error| db7_err::with_path(p!(BmnTWXvXyW), error, root))?;
     if !canonical_root.is_absolute() {
       return Err(
         db7_err::DbError::new(

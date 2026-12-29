@@ -22,8 +22,10 @@ fn shows_general_help_with_commands_and_alias() {
   //
 
   for output in outputs {
-    assert!(output.status.success());
-    assert!(output.stderr.is_empty());
+    assert!(output.status
+                  .success());
+    assert!(output.stderr
+                  .is_empty());
 
     let help: String = String::from_utf8(output.stdout).unwrap();
     for entry in expected_entries {
@@ -46,8 +48,12 @@ fn shows_help_for_each_command_and_resolves_server_alias() {
 
   assert_eq!(outputs[1].stdout, alias.stdout);
 
-  for (command, output) in commands.into_iter().zip(outputs) {
-    assert!(output.status.success(), "{output:?}");
+  for (command, output) in commands.into_iter()
+                                   .zip(outputs)
+  {
+    assert!(output.status
+                  .success(),
+            "{output:?}");
 
     let help: String = String::from_utf8(output.stdout).unwrap();
     assert!(help.contains(&format!("Usage: db7 {command}")), "{help}");
@@ -57,14 +63,12 @@ fn shows_help_for_each_command_and_resolves_server_alias() {
 /// Проверяет, что неизвестные команды и лишние аргументы дают код выхода 2 и сообщение в stderr.
 #[test]
 fn rejects_unknown_commands_and_extra_arguments() {
-  let cases: [&[&str]; 6] = [
-    &["unknown"],
-    &["help", "unknown"],
-    &["help", "cli", "extra"],
-    &["server", "extra"],
-    &["cli", "extra"],
-    &["tui", "extra"],
-  ];
+  let cases: [&[&str]; 6] = [&["unknown"],
+                             &["help", "unknown"],
+                             &["help", "cli", "extra"],
+                             &["server", "extra"],
+                             &["cli", "extra"],
+                             &["tui", "extra"]];
 
   //
   //
@@ -72,19 +76,23 @@ fn rejects_unknown_commands_and_extra_arguments() {
   //
   //
 
-  for (args, output) in cases.into_iter().zip(outputs) {
-    assert_eq!(output.status.code(), Some(2), "{args:?}");
+  for (args, output) in cases.into_iter()
+                             .zip(outputs)
+  {
+    assert_eq!(output.status
+                     .code(),
+               Some(2),
+               "{args:?}");
 
-    assert!(output.stdout.is_empty(), "{args:?}");
-    assert!(!output.stderr.is_empty(), "{args:?}");
+    assert!(output.stdout
+                  .is_empty(),
+            "{args:?}");
+    assert!(!output.stderr
+                   .is_empty(),
+            "{args:?}");
     let error: String = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-      error.starts_with(&format!(
-        "b2MEkR9pHD :: [{}] ",
-        db7_err::ErrorCode::CommandLineArgumentsInvalid.number()
-      )),
-      "{error}"
-    );
+    assert!(error.starts_with(&format!("b2MEkR9pHD :: [{}] ", db7_err::ErrorCode::CommandLineArgumentsInvalid.number())),
+            "{error}");
   }
 }
 
@@ -99,10 +107,12 @@ fn cli_prints_placeholder_and_exits() {
   //
   //
 
-  assert!(output.status.success());
+  assert!(output.status
+                .success());
 
   assert_eq!(output.stdout, "Клиент db7. Подключений нет.\n".as_bytes());
-  assert!(output.stderr.is_empty());
+  assert!(output.stderr
+                .is_empty());
 }
 
 /// Проверяет, что TUI при запуске без интерактивного терминала сообщает об ошибке и завершает работу с кодом 1.
@@ -116,9 +126,12 @@ fn tui_requires_an_interactive_terminal() {
   //
   //
 
-  assert_eq!(output.status.code(), Some(1));
+  assert_eq!(output.status
+                   .code(),
+             Some(1));
 
-  assert!(output.stdout.is_empty());
+  assert!(output.stdout
+                .is_empty());
 
   let error: String = String::from_utf8(output.stderr).unwrap();
   assert!(error.contains("нужен интерактивный терминал"), "{error}");

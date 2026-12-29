@@ -40,7 +40,9 @@ fn encode_tuple_body__writes_null_bitmap_and_values_in_line_byte_order() -> io::
   assert_eq!(little, [1, 2, 0, 0, 0, 0, 4, 0, 0, 0, 0xfe, 0xff, 0xff, 0xff]);
   assert_eq!(big, [1, 2, 0, 0, 0, 0, 4, 0, 0, 0, 0xff, 0xff, 0xff, 0xfe]);
 
-  assert_eq!(wrong_count.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+  assert_eq!(wrong_count.unwrap_err()
+                        .kind(),
+             io::ErrorKind::InvalidInput);
   Ok(())
 }
 
@@ -63,7 +65,11 @@ fn decode_tuple_body__rejects_inconsistent_offsets() -> io::Result<()> {
 
   assert_eq!(values, [ColumnValue::Null, ColumnValue::Int32(-2)]);
 
-  assert_eq!(short.unwrap_err().kind(), io::ErrorKind::InvalidData);
-  assert_eq!(wrong_offset.unwrap_err().kind(), io::ErrorKind::InvalidData);
+  assert_eq!(short.unwrap_err()
+                  .kind(),
+             io::ErrorKind::InvalidData);
+  assert_eq!(wrong_offset.unwrap_err()
+                         .kind(),
+             io::ErrorKind::InvalidData);
   Ok(())
 }
