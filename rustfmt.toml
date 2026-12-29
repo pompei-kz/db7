@@ -1,3 +1,5 @@
 tab_spaces = 2
 max_width = 140
 struct_lit_width = 140
+indent_style = "Visual"
+chain_width = 0
