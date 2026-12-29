@@ -6,7 +6,7 @@ use db7_err::p;
 
 use std::{io, path::Path};
 
-use db7_fs::FileMode;
+use db7_fs::{FileMode, FileSystem, StorageFile};
 
 const HEADER: &[u8; 5] = b"DB7D\x01";
 const FIELD_BYTES: usize = 16;
@@ -95,45 +95,39 @@ pub fn validate_file_prefix(prefix: &str) -> io::Result<()> {
   Ok(())
 }
 
-#[rustfmt::skip]
-pub(crate) async fn write(root: &Path, fs: &dyn db7_fs::FileSystem, prefixes: &DatabaseFilePrefixes) -> io::Result<()> {
-
+pub(crate) fn write(root: &Path, fs: &dyn FileSystem, prefixes: &DatabaseFilePrefixes) -> io::Result<()> {
   prefixes.validate()?;
   let record: DatabaseMetaRecord_DATA = DatabaseMetaRecord_DATA { header: *HEADER,
                                                                   transaction_prefix: encode_prefix(&prefixes.transaction_prefix),
                                                                   wal_prefix: encode_prefix(&prefixes.wal_prefix) };
   let metadata_path: std::path::PathBuf = root.join("db.meta");
-  let file: Box<dyn db7_fs::StorageFile> = fs.open(&metadata_path, FileMode::CreateNew)
-                                                   .await
-                                                   .map_err(|error: io::Error| db7_err::with_path(p!(MCsBptbuRL), error, &metadata_path))?;
-
-  file.write_all_at(0, bytemuck::bytes_of(&record).to_vec())
-      .await
-      .map_err(|error: io::Error| db7_err::with_path(p!(1TozF0Kpkv), error, &metadata_path))?;
-  file.sync_all().await.map_err(|error: io::Error| db7_err::with_path(p!(qdU0T94Y8P), error, &metadata_path))?;
-
-  fs.sync_directory(root).await.map_err(|error: io::Error| db7_err::with_path(p!(Oq6uinzMQc), error, root))
+  let file: Box<dyn StorageFile> = fs.open(&metadata_path, FileMode::CreateNew)
+                                     .map_err(|error: io::Error| db7_err::with_path(p!(YT6BBmfTVu), error, &metadata_path))?;
+  file.write_all_at(0, bytemuck::bytes_of(&record))
+      .map_err(|error: io::Error| db7_err::with_path(p!(CblFmt165A), error, &metadata_path))?;
+  file.sync_all()
+      .map_err(|error: io::Error| db7_err::with_path(p!(nuIr1TWeQf), error, &metadata_path))?;
+  fs.sync_directory(root)
+    .map_err(|error: io::Error| db7_err::with_path(p!(N5XYxQofTJ), error, root))
 }
 
-#[rustfmt::skip]
-pub(crate) async fn read(root: &Path, fs: &dyn db7_fs::FileSystem) -> io::Result<DatabaseFilePrefixes> {
-
+pub(crate) fn read(root: &Path, fs: &dyn FileSystem) -> io::Result<DatabaseFilePrefixes> {
   let metadata_path: std::path::PathBuf = root.join("db.meta");
-  let file: Box<dyn db7_fs::StorageFile> = fs.open(&metadata_path, FileMode::Read)
-                                                   .await
-                                                   .map_err(|error: io::Error| db7_err::with_path(p!(sF0QF2o3sS), error, &metadata_path))?;
-  let size: u64 = file.size_bytes().await.map_err(|error: io::Error| db7_err::with_path(p!(Vgk4LFymF7), error, &metadata_path))?;
-
-  if size < META_BYTES as u64 {
-    return Err(db7_err::with_parameter(invalid(p!(Pio7byhe48)),
+  let file: Box<dyn StorageFile> = fs.open(&metadata_path, FileMode::Read)
+                                     .map_err(|error: io::Error| db7_err::with_path(p!(mrEponhAWr), error, &metadata_path))?;
+  let mut bytes: [u8; META_BYTES] = [0; META_BYTES];
+  if file.size_bytes()
+         .map_err(|error: io::Error| db7_err::with_path(p!(LFt6jq1ZES), error, &metadata_path))?
+     < META_BYTES as u64
+  {
+    return Err(db7_err::with_parameter(invalid(p!(KO0o6OmFKg)),
                                        db7_err::ErrorParameter::Path { name: "path", value: metadata_path }));
   }
-  let bytes: Vec<u8> = file.read_exact_at(0, vec![0; META_BYTES])
-                           .await
-                           .map_err(|error: io::Error| db7_err::with_path(p!(kvfxuZFQbC), error, &metadata_path))?;
+  file.read_exact_at(0, &mut bytes)
+      .map_err(|error: io::Error| db7_err::with_path(p!(jbF3JQ3XE7), error, &metadata_path))?;
   let record: DatabaseMetaRecord_DATA = bytemuck::pod_read_unaligned(&bytes);
   if &record.header != HEADER {
-    return Err(db7_err::with_parameter(invalid(p!(7TJkNQnBjf)),
+    return Err(db7_err::with_parameter(invalid(p!(RpAg6dRixs)),
                                        db7_err::ErrorParameter::Path { name: "path", value: metadata_path }));
   }
   let prefixes: DatabaseFilePrefixes =
@@ -149,7 +143,7 @@ pub(crate) async fn read(root: &Path, fs: &dyn db7_fs::FileSystem) -> io::Result
                                        })? };
   prefixes.validate()
           .map_err(|error: io::Error| {
-            db7_err::with_parameter(db7_err::reclassify(p!(tTjZ0NtFKv),
+            db7_err::with_parameter(db7_err::reclassify(p!(fknwtF6gzX),
                                                         db7_err::ErrorCode::InvalidDatabaseMetadata,
                                                         io::ErrorKind::InvalidData,
                                                         "invalid database metadata",

@@ -103,9 +103,7 @@ impl Wal {
     Self::acquire(directory.as_ref(), prefix.into(), None, cache).await
   }
 
-  #[rustfmt::skip]
   async fn acquire(directory: &Path, prefix: String, create: Option<WalMeta>, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
-
     validate_file_prefix(&prefix)?;
     let directory: PathBuf = directory.to_path_buf();
     let root: PathBuf = cache.database_root()
@@ -114,8 +112,8 @@ impl Wal {
                                        .clone();
     let prefix_for_io: String = prefix.clone();
     let (directory, lease, meta): (PathBuf, Box<dyn StorageFile>, WalMeta) =
-      db7_fs::complete_io("операция WAL", async move {
-        let directory: PathBuf = fs.canonicalize_directory(&directory).await
+      blocking::unblock(move || {
+        let directory: PathBuf = fs.canonicalize_directory(&directory)
                                    .map_err(|error: io::Error| db7_err::with_path(p!(LH80KEFHmU), error, &directory))?;
         let relative: &Path = directory.strip_prefix(&root)
                                        .map_err(|error: std::path::StripPrefixError| {
@@ -136,7 +134,7 @@ impl Wal {
         let path: PathBuf = directory.join(format!("{prefix_for_io}.meta"));
         if create.is_some() {
           let stem: String = format!("{prefix_for_io}.");
-          let names: Vec<std::ffi::OsString> = fs.read_dir_names(&directory).await
+          let names: Vec<std::ffi::OsString> = fs.read_dir_names(&directory)
                                                  .map_err(|error: io::Error| db7_err::with_path(p!(jzQ72NkwcE), error, &directory))?;
           for name in names {
             if name.to_str()
@@ -160,21 +158,21 @@ impl Wal {
         } else {
           FileMode::ReadWrite
         };
-        let lease: Box<dyn StorageFile> = fs.open(&path, mode).await
+        let lease: Box<dyn StorageFile> = fs.open(&path, mode)
                                             .map_err(|error: io::Error| db7_err::with_path(p!(IaVyLD943J), error, &path))?;
-        lease.try_lock().await
+        lease.try_lock()
              .map_err(|error: io::Error| db7_err::with_path(p!(k3pz51xsRZ), error, &path))?;
         let meta: WalMeta = if let Some(meta) = create {
-          wal_meta::store(lease.as_ref(), meta).await.map_err(|error: io::Error| {
+          wal_meta::store(lease.as_ref(), meta).map_err(|error: io::Error| {
                                                  db7_err::with_parameter(error,
                                                                          db7_err::ErrorParameter::Path { name: "path",
                                                                                                          value: path.clone() })
                                                })?;
-          fs.sync_directory(&directory).await
+          fs.sync_directory(&directory)
             .map_err(|error: io::Error| db7_err::with_path(p!(F4HgszBQp7), error, &directory))?;
           meta
         } else {
-          wal_meta::load(lease.as_ref()).await.map_err(|error: io::Error| {
+          wal_meta::load(lease.as_ref()).map_err(|error: io::Error| {
                                           db7_err::with_parameter(error,
                                                                   db7_err::ErrorParameter::Path { name: "path", value: path.clone() })
                                         })?
@@ -199,11 +197,12 @@ impl Wal {
     let size: u32 = self.meta
                         .options
                         .segment_size_bytes;
-    let length_bytes: u32 = u32::try_from(payload.len()).ok()
-                                                        .and_then(|length: u32| length.checked_add(HEADER_BYTES as u32))
-                                                        .filter(|&length: &u32| length <= size)
-                                                        .ok_or_else(|| {
-                                                          db7_err::with_parameters(db7_err::new(p!(J1ldMnfORN),
+    let length_bytes: u32 =
+      u32::try_from(payload.len()).ok()
+                                  .and_then(|length: u32| length.checked_add(HEADER_BYTES as u32))
+                                  .filter(|&length: &u32| length <= size)
+                                  .ok_or_else(|| {
+                                    db7_err::with_parameters(db7_err::new(p!(J1ldMnfORN),
                                                                           db7_err::ErrorCode::WalRecordExceedsSegmentSize,
                                                                           io::ErrorKind::InvalidInput,
                                                                           "WAL record exceeds segment size"),
@@ -213,7 +212,7 @@ impl Wal {
                                                                                                   value: HEADER_BYTES as u64 },
                                                               db7_err::ErrorParameter::Unsigned { name: "segment_size",
                                                                                                   value: size.into() }])
-                                                        })?;
+                                  })?;
     let start: WalRecordRef_DATA = self.end;
     let end: WalRecordRef_DATA = start.advance(length_bytes as usize, size)?;
     let header: WalRecordHeader_DATA = WalRecordHeader_DATA { length_bytes, record_type: 1 };
@@ -250,9 +249,7 @@ impl Wal {
 
   /// Синхронизирует записи и возвращает исключающую границу подтверждённого журнала.
   /// Изменение данных БД можно публиковать после подтверждения соответствующей записи.
-  #[rustfmt::skip]
   pub async fn sync(&mut self) -> io::Result<WalRecordRef_DATA> {
-
     self.ensure_ready()?;
     if self.meta
            .durable_end
@@ -270,9 +267,9 @@ impl Wal {
                                         .clone();
       let lease: Arc<dyn StorageFile> = self.lease
                                             .clone();
-      db7_fs::complete_io("операция WAL", async move {
+      blocking::unblock(move || {
         let _lease: Arc<dyn StorageFile> = lease;
-        fs.sync_directory(&directory).await
+        fs.sync_directory(&directory)
           .map_err(|error: io::Error| db7_err::with_path(p!(IyAIgRkIjd), error, &directory))
       }).await?;
       self.publish(self.meta
@@ -433,9 +430,7 @@ impl Wal {
                     offset })
   }
 
-  #[rustfmt::skip]
   async fn ensure_segment(&self, key: &SegmentKey, segment_index: u64) -> io::Result<()> {
-
     let path: PathBuf = self.cache
                             .database_root()
                             .join(&key.path);
@@ -461,11 +456,11 @@ impl Wal {
     } else {
       0
     };
-    db7_fs::complete_io("операция WAL", async move {
+    blocking::unblock(move || {
       let _lease: Arc<dyn StorageFile> = lease;
-      let file: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateIfMissing).await
+      let file: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateIfMissing)
                                          .map_err(|error: io::Error| db7_err::with_path(p!(P2Qa3h088Z), error, &path))?;
-      let len: u64 = file.size_bytes().await
+      let len: u64 = file.size_bytes()
                          .map_err(|error: io::Error| db7_err::with_path(p!(hz82Bxr6Mt), error, &path))?;
       if len < offset + confirmed_bytes {
         return Err(db7_err::with_parameters(invalid(p!(KIaGS5rDRc),
@@ -477,12 +472,12 @@ impl Wal {
                                              db7_err::ErrorParameter::Unsigned { name: "confirmed_bytes", value: confirmed_bytes }]));
       }
       if len < end {
-        file.set_len(end).await
+        file.set_len(end)
             .map_err(|error: io::Error| {
               db7_err::with_parameter(db7_err::with_path(p!(DKSCKU7P51), error, &path),
                                       db7_err::ErrorParameter::Unsigned { name: "length", value: end })
             })?;
-        file.sync_all().await
+        file.sync_all()
             .map_err(|error: io::Error| db7_err::with_path(p!(cPm0EPlNkF), error, &path))?;
       }
       Ok(())
@@ -530,9 +525,7 @@ impl Wal {
     Ok(end)
   }
 
-  #[rustfmt::skip]
   async fn publish(&mut self, redo: WalRecordRef_DATA, durable_end: WalRecordRef_DATA) -> io::Result<()> {
-
     let generation: u64 = self.meta
                               .generation
                               .checked_add(1)
@@ -551,8 +544,8 @@ impl Wal {
                                      .database_root()
                                      .join(&self.directory)
                                      .join(format!("{}.meta", self.prefix));
-    db7_fs::complete_io("операция WAL", async move {
-      wal_meta::store(lease.as_ref(), meta).await.map_err(|error: io::Error| {
+    blocking::unblock(move || {
+      wal_meta::store(lease.as_ref(), meta).map_err(|error: io::Error| {
                                              db7_err::with_parameter(error,
                                                                      db7_err::ErrorParameter::Path { name: "path", value: metadata_path })
                                            })

@@ -171,13 +171,11 @@ impl<L: DataLineLayout> DataLine<L> {
 
   /// Возвращает ошибку, если параметры или размер кеша недопустимы, файлы линии уже существуют
   /// либо запись не удалась.
-  #[rustfmt::skip]
   pub async fn create(directory: impl AsRef<Path>,
                       id: DataLineId,
                       options: LineOptions,
                       cache: Arc<SegmentCacheMirror>)
                       -> io::Result<Self> {
-
     let directory: PathBuf = directory.as_ref()
                                       .to_path_buf();
     let meta: DataLineMeta = DataLineMeta { struct_type: L::STRUCT_TYPE,
@@ -192,8 +190,8 @@ impl<L: DataLineLayout> DataLine<L> {
     let database_root: PathBuf = cache.database_root()
                                       .to_path_buf();
     let (directory, lease): (PathBuf, Box<dyn StorageFile>) =
-      db7_fs::complete_io("операция линии данных", async move {
-        let directory: PathBuf = file_system.canonicalize_directory(&directory).await
+      blocking::unblock(move || {
+        let directory: PathBuf = file_system.canonicalize_directory(&directory)
                                             .map_err(|error: io::Error| db7_err::with_path(p!(AZw8lKR8Vo), error, &directory))?;
         let relative_directory: &Path =
           directory.strip_prefix(&database_root)
@@ -208,7 +206,7 @@ impl<L: DataLineLayout> DataLine<L> {
                    })?;
         validate_layout::<L>(id)?;
         for &set in L::SEGMENT_SETS {
-          if !free_list::file_indices(file_system.as_ref(), &directory, &L::file_prefix(id, set)).await?.is_empty() {
+          if !free_list::file_indices(file_system.as_ref(), &directory, &L::file_prefix(id, set))?.is_empty() {
             return Err(db7_err::with_parameters(db7_err::new(p!(fzAFxg6oiV),
                                                              db7_err::ErrorCode::SegmentFilesAlreadyExist,
                                                              io::ErrorKind::AlreadyExists,
@@ -221,18 +219,18 @@ impl<L: DataLineLayout> DataLine<L> {
           }
         }
         let metadata_path: PathBuf = directory.join(format!("{id}.meta"));
-        let file: Box<dyn StorageFile> = file_system.open(&metadata_path, FileMode::CreateNew).await
+        let file: Box<dyn StorageFile> = file_system.open(&metadata_path, FileMode::CreateNew)
                                                     .map_err(|error: io::Error| db7_err::with_path(p!(pOK8JYgrak), error, &metadata_path))?;
-        file.try_lock().await
+        file.try_lock()
             .map_err(|error: io::Error| db7_err::with_path(p!(mBQQyymXEu), error, &metadata_path))?;
-        file.write_all_at(0, meta.encode().to_vec()).await
+        file.write_all_at(0, &meta.encode())
             .map_err(|error: io::Error| db7_err::with_path(p!(JjuQ7RFVaT), error, &metadata_path))?;
         for position in 0..L::SEGMENT_SETS.len() {
-          write_head_bytes(file.as_ref(), position, None).await.map_err(|error: io::Error| line_error(error, &metadata_path, id))?;
+          write_head_bytes(file.as_ref(), position, None).map_err(|error: io::Error| line_error(error, &metadata_path, id))?;
         }
-        file.sync_all().await
+        file.sync_all()
             .map_err(|error: io::Error| db7_err::with_path(p!(PNmQ5YREoF), error, &metadata_path))?;
-        file_system.sync_directory(&directory).await
+        file_system.sync_directory(&directory)
                    .map_err(|error: io::Error| db7_err::with_path(p!(SU8WuAPlkm), error, &directory))?;
         Ok::<_, io::Error>((relative_directory.to_path_buf(), file))
       }).await?;
@@ -243,9 +241,7 @@ impl<L: DataLineLayout> DataLine<L> {
   ///
   /// Возвращает ошибку, если каталог находится вне корня БД, линия уже открыта, размер кеша меньше сегмента
   /// или файлы отсутствуют либо повреждены.
-  #[rustfmt::skip]
   pub async fn open(directory: impl AsRef<Path>, id: DataLineId, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
-
     let directory: PathBuf = directory.as_ref()
                                       .to_path_buf();
     let file_system: Arc<dyn FileSystem> = cache.file_system()
@@ -253,8 +249,8 @@ impl<L: DataLineLayout> DataLine<L> {
     let database_root: PathBuf = cache.database_root()
                                       .to_path_buf();
     let (directory, lease, meta): (PathBuf, Box<dyn StorageFile>, DataLineMeta) =
-      db7_fs::complete_io("операция линии данных", async move {
-        let directory: PathBuf = file_system.canonicalize_directory(&directory).await
+      blocking::unblock(move || {
+        let directory: PathBuf = file_system.canonicalize_directory(&directory)
                                             .map_err(|error: io::Error| db7_err::with_path(p!(SB9lsnhVdw), error, &directory))?;
         let relative_directory: &Path =
           directory.strip_prefix(&database_root)
@@ -269,12 +265,12 @@ impl<L: DataLineLayout> DataLine<L> {
                    })?;
         validate_layout::<L>(id)?;
         let metadata_path: PathBuf = directory.join(format!("{id}.meta"));
-        let file: Box<dyn StorageFile> = file_system.open(&metadata_path, FileMode::ReadWrite).await
+        let file: Box<dyn StorageFile> = file_system.open(&metadata_path, FileMode::ReadWrite)
                                                     .map_err(|error: io::Error| db7_err::with_path(p!(NWcZk0jjfH), error, &metadata_path))?;
-        file.try_lock().await
+        file.try_lock()
             .map_err(|error: io::Error| db7_err::with_path(p!(HtknafVVUk), error, &metadata_path))?;
         let expected: u64 = (META_PREFIX_BYTES + HEAD_BYTES * L::SEGMENT_SETS.len()) as u64;
-        let actual: u64 = file.size_bytes().await
+        let actual: u64 = file.size_bytes()
                               .map_err(|error: io::Error| db7_err::with_path(p!(cpgpQw7cr4), error, &metadata_path))?;
         if actual != expected {
           return Err(db7_err::with_parameters(invalid(p!(g03GQdnZsx),
@@ -285,9 +281,10 @@ impl<L: DataLineLayout> DataLine<L> {
                                                db7_err::ErrorParameter::Unsigned { name: "actual_size", value: actual },
                                                db7_err::ErrorParameter::Unsigned { name: "expected_size", value: expected }]));
         }
-        let bytes: Vec<u8> = file.read_exact_at(0, vec![0; META_PREFIX_BYTES]).await
+        let mut bytes: [u8; META_PREFIX_BYTES] = [0; META_PREFIX_BYTES];
+        file.read_exact_at(0, &mut bytes)
             .map_err(|error: io::Error| db7_err::with_path(p!(xsC9AIMiej), error, &metadata_path))?;
-        let meta: DataLineMeta = DataLineMeta::decode(bytes.try_into().expect("metadata size")).map_err(|error: io::Error| line_error(error, &metadata_path, id))?;
+        let meta: DataLineMeta = DataLineMeta::decode(bytes).map_err(|error: io::Error| line_error(error, &metadata_path, id))?;
         Ok::<_, io::Error>((relative_directory.to_path_buf(), file, meta))
       }).await?;
     let metadata_path: PathBuf = cache.database_root()
@@ -398,9 +395,7 @@ impl<L: DataLineLayout> DataLine<L> {
   /// сегментов и только при пустом списке расширяет набор файлов. Возвращает индекс сегмента внутри набора.
   ///
   /// Ошибка может возникнуть при восстановлении, чтении или сохранении метаданных.
-  #[rustfmt::skip]
   pub async fn allocate_segment(&mut self, set: L::SegmentSet) -> io::Result<SegmentIndex> {
-
     self.recover_if_needed()
         .await?;
     let position: usize = self.set_position(set)?;
@@ -447,10 +442,10 @@ impl<L: DataLineLayout> DataLine<L> {
     let file_system: Arc<dyn FileSystem> = self.cache
                                                .file_system()
                                                .clone();
-    self.disk(move |_: Arc<dyn StorageFile>| async move {
-          let file: Box<dyn StorageFile> = file_system.open(&path, FileMode::CreateIfMissing).await
+    self.disk(move |_: &dyn StorageFile| {
+          let file: Box<dyn StorageFile> = file_system.open(&path, FileMode::CreateIfMissing)
                                                       .map_err(|error: io::Error| db7_err::with_path(p!(PhMTUiVmhM), error, &path))?;
-          let actual: u64 = file.size_bytes().await
+          let actual: u64 = file.size_bytes()
                                 .map_err(|error: io::Error| db7_err::with_path(p!(ZTgh5cDXQC), error, &path))?;
           if actual != key.offset {
             return Err(db7_err::with_parameters(invalid(p!(g2BuvcYp7H),
@@ -469,22 +464,22 @@ impl<L: DataLineLayout> DataLine<L> {
                                            db7_err::ErrorParameter::Unsigned { name: "offset", value: key.offset },
                                            db7_err::ErrorParameter::Unsigned { name: "segment_size", value: size as u64 }])
                })?;
-          file.write_all_at(key.offset, header.clone()).await
+          file.write_all_at(key.offset, &header)
               .map_err(|error: io::Error| {
                 db7_err::with_parameters(db7_err::with_path(p!(lCQZc5E2Gg), error, &path),
                                          [db7_err::ErrorParameter::Unsigned { name: "offset", value: key.offset },
                                           db7_err::ErrorParameter::Unsigned { name: "size", value: header.len() as u64 }])
               })?;
-          file.set_len(end).await
+          file.set_len(end)
               .map_err(|error: io::Error| {
                 db7_err::with_parameter(db7_err::with_path(p!(Xm066oxg7V), error, &path),
                                         db7_err::ErrorParameter::Unsigned { name: "length", value: end })
               })?;
-          file.sync_all().await
+          file.sync_all()
               .map_err(|error: io::Error| db7_err::with_path(p!(j0MwEgs6S1), error, &path))?;
           if key.offset == 0 {
             file_system.sync_directory(path.parent()
-                                           .expect("segment file parent")).await
+                                           .expect("segment file parent"))
                        .map_err(|error: io::Error| {
                          db7_err::with_path(p!(sOqbl7pZm6),
                                             error,
@@ -550,9 +545,7 @@ impl<L: DataLineLayout> DataLine<L> {
 
   /// Сверяет списки свободных сегментов с дисковыми заголовками и перестраивает неисправные списки.
   /// Возвращает ошибку, если проверку или корректировку метаданных невозможно завершить.
-  #[rustfmt::skip]
   pub async fn recover(&mut self) -> io::Result<()> {
-
     self.recovery_needed = true;
     self.cache
         .flush_line(self.cache_line)
@@ -566,19 +559,22 @@ impl<L: DataLineLayout> DataLine<L> {
                                                .file_system()
                                                .clone();
     let sets: Vec<SetState> =
-      self.disk(move |file: Arc<dyn StorageFile>| async move {
+      self.disk(move |file: &dyn StorageFile| {
             let mut sets: Vec<SetState> = Vec::with_capacity(L::SEGMENT_SETS.len());
-            for (position, &set) in L::SEGMENT_SETS.iter().enumerate() {
-              let bytes: Vec<u8> = file.read_exact_at(head_offset(position), vec![0; HEAD_BYTES]).await
+            for (position, &set) in L::SEGMENT_SETS.iter()
+                                                   .enumerate()
+            {
+              let mut bytes: [u8; HEAD_BYTES] = [0; HEAD_BYTES];
+              file.read_exact_at(head_offset(position), &mut bytes)
                   .map_err(|error: io::Error| {
                     db7_err::with_parameters(db7_err::with_place(p!(LRES1tDzsN), error),
                                              [db7_err::ErrorParameter::Unsigned { name: "segment_set_index", value: position as u64 },
                                               db7_err::ErrorParameter::Unsigned { name: "offset", value: head_offset(position) }])
                   })?;
-              let head: Option<SegmentIndex> = decode_index(u64::from_le(bytemuck::cast::<[u8; HEAD_BYTES], u64>(bytes.try_into().expect("head size"))));
-              let state: SetState = free_list::scan(file_system.as_ref(), &directory, &L::file_prefix(id, set), meta, head).await?;
+              let head: Option<SegmentIndex> = decode_index(u64::from_le(bytemuck::cast(bytes)));
+              let state: SetState = free_list::scan(file_system.as_ref(), &directory, &L::file_prefix(id, set), meta, head)?;
               if state.head != head {
-                write_head(file.as_ref(), position, state.head).await?;
+                write_head(file, position, state.head)?;
               }
               sets.push(state);
             }
@@ -678,18 +674,14 @@ impl<L: DataLineLayout> DataLine<L> {
        .await
   }
 
-  #[rustfmt::skip]
   async fn publish_head(&mut self, position: usize, head: Option<SegmentIndex>) -> io::Result<()> {
-
-    self.disk(move |file: Arc<dyn StorageFile>| async move { write_head(file.as_ref(), position, head).await })
+    self.disk(move |file: &dyn StorageFile| write_head(file, position, head))
         .await?;
     self.sets[position].head = head;
     Ok(())
   }
 
-  #[rustfmt::skip]
-  async fn disk<T: Send + 'static, F: std::future::Future<Output = io::Result<T>> + Send + 'static>(&self, operation: impl FnOnce(Arc<dyn StorageFile>) -> F + Send + 'static) -> io::Result<T> {
-
+  async fn disk<T: Send + 'static>(&self, operation: impl FnOnce(&dyn StorageFile) -> io::Result<T> + Send + 'static) -> io::Result<T> {
     let lease: Arc<dyn StorageFile> = Arc::clone(&self.lease);
     let path: PathBuf = self.cache
                             .database_root()
@@ -699,9 +691,9 @@ impl<L: DataLineLayout> DataLine<L> {
     let guard: async_lock::MutexGuardArc<()> = self.disk_gate
                                                    .lock_arc()
                                                    .await;
-    db7_fs::complete_io("операция линии данных", async move {
+    blocking::unblock(move || {
       let _guard: async_lock::MutexGuardArc<()> = guard;
-      operation(lease).await.map_err(|error: io::Error| line_error(error, &path, id))
+      operation(lease.as_ref()).map_err(|error: io::Error| line_error(error, &path, id))
     }).await
   }
 }
@@ -725,21 +717,17 @@ fn line_error(error: io::Error, path: &Path, id: DataLineId) -> io::Error {
                                                                          .into() }])
 }
 
-#[rustfmt::skip]
-async fn write_head(file: &dyn StorageFile, position: usize, head: Option<SegmentIndex>) -> io::Result<()> {
-
-  write_head_bytes(file, position, head).await?;
-  file.sync_data().await
+fn write_head(file: &dyn StorageFile, position: usize, head: Option<SegmentIndex>) -> io::Result<()> {
+  write_head_bytes(file, position, head)?;
+  file.sync_data()
       .map_err(|error: io::Error| {
         db7_err::with_parameter(db7_err::with_place(p!(h5rD2Y0P5x), error),
                                 db7_err::ErrorParameter::Unsigned { name: "segment_set_index", value: position as u64 })
       })
 }
 
-#[rustfmt::skip]
-async fn write_head_bytes(file: &dyn StorageFile, position: usize, head: Option<SegmentIndex>) -> io::Result<()> {
-
-  file.write_all_at(head_offset(position), bytemuck::bytes_of(&encode_index(head).to_le()).to_vec()).await
+fn write_head_bytes(file: &dyn StorageFile, position: usize, head: Option<SegmentIndex>) -> io::Result<()> {
+  file.write_all_at(head_offset(position), bytemuck::bytes_of(&encode_index(head).to_le()))
       .map_err(|error: io::Error| {
         db7_err::with_parameters(db7_err::with_place(p!(WGlBiNJFTK), error),
                                  [db7_err::ErrorParameter::Unsigned { name: "segment_set_index", value: position as u64 },

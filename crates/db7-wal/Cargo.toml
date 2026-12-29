@@ -8,6 +8,7 @@ db7-err = { path = "../db7-err" }
 bytemuck.workspace = true
 db7-common = { path = "../db7-common" }
 db7-database = { path = "../db7-database" }
+blocking = "1"
 db7-fs = { path = "../db7-fs" }
 db7-segment-cache-mirror = { path = "../db7-segment-cache-mirror" }
 

@@ -7,6 +7,7 @@ use db7_err::p;
 use std::io;
 
 use db7_common::{ByteOrder, crc32};
+use db7_fs::StorageFile;
 
 const ORDER: ByteOrder = ByteOrder::LittleEndian;
 const STRIDE: u64 = 4096;
@@ -77,21 +78,20 @@ pub struct TransactionCursor {
 
 impl TransactionCursor {
   /// Читает последнюю целую копию. Отсутствие обеих копий допускается до переноса старого формата.
-  #[rustfmt::skip]
-  pub async fn load(file: &dyn db7_fs::StorageFile) -> io::Result<Option<Self>> {
-
+  pub fn load(file: &dyn StorageFile) -> io::Result<Option<Self>> {
     let mut latest: Option<Self> = None;
     for index in 0..2u64 {
-      let bytes: Vec<u8> = match file.read_exact_at((index + 1) * STRIDE, vec![0; SLOT_BYTES]).await
+      let mut bytes: [u8; SLOT_BYTES] = [0; SLOT_BYTES];
+      match file.read_exact_at((index + 1) * STRIDE, &mut bytes)
                 .map_err(|error: io::Error| {
-                  db7_err::with_parameters(db7_err::with_place(p!(HHY78fl8xm), error),
+                  db7_err::with_parameters(db7_err::with_place(p!(KQuluPYCae), error),
                                            [db7_err::ErrorParameter::Unsigned { name: "slot", value: index },
                                             db7_err::ErrorParameter::Unsigned { name: "offset", value: (index + 1) * STRIDE }])
                 }) {
-        Ok(bytes) => bytes,
+        Ok(()) => (),
         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => continue,
         Err(error) => return Err(error),
-      };
+      }
       let record: CursorRecord_DATA = bytemuck::pod_read_unaligned(&bytes);
       let raw: CursorPayload_DATA = record.payload;
       if raw.magic != *b"DB7E" || ORDER.convert_u32(record.checksum) != crc32(bytemuck::bytes_of(&raw)) {
@@ -113,24 +113,22 @@ impl TransactionCursor {
   }
 
   /// Публикует и синхронизирует выбранное поколение курсора.
-  #[rustfmt::skip]
-  pub async fn store(self, file: &dyn db7_fs::StorageFile) -> io::Result<()> {
-
+  pub fn store(self, file: &dyn StorageFile) -> io::Result<()> {
     let payload: CursorPayload_DATA = CursorPayload_DATA { magic: *b"DB7E",
                                                            generation: self.generation,
                                                            epoch: self.epoch,
                                                            last: self.last,
                                                            overlapping: u8::from(self.overlapping) }.convert();
     let record: CursorRecord_DATA = CursorRecord_DATA { payload, checksum: ORDER.convert_u32(crc32(bytemuck::bytes_of(&payload))) };
-    file.write_all_at((1 + self.generation % 2) * STRIDE, bytemuck::bytes_of(&record).to_vec()).await
+    file.write_all_at((1 + self.generation % 2) * STRIDE, bytemuck::bytes_of(&record))
         .map_err(|error: io::Error| {
-          db7_err::with_parameters(db7_err::with_place(p!(Cw93absHm5), error),
+          db7_err::with_parameters(db7_err::with_place(p!(oZMMa9P0k4), error),
                                    [db7_err::ErrorParameter::Unsigned { name: "generation", value: self.generation },
                                     db7_err::ErrorParameter::Unsigned { name: "offset", value: (1 + self.generation % 2) * STRIDE }])
         })?;
-    file.sync_all().await
+    file.sync_all()
         .map_err(|error: io::Error| {
-          db7_err::with_parameter(db7_err::with_place(p!(KUBH10YnGF), error),
+          db7_err::with_parameter(db7_err::with_place(p!(lfJ5YDUfk8), error),
                                   db7_err::ErrorParameter::Unsigned { name: "generation", value: self.generation })
         })
   }
