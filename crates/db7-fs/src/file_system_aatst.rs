@@ -4,16 +4,18 @@
 
 use std::{ffi::OsString, fs, io, path::PathBuf};
 
-use super::{FileMode, FileSystem, OsFileSystem, StorageFile};
+use super::{BlockingFileSystem, FileMode, SyncFileSystem, SyncStorageFile};
 
 /// Проверяет код и путь в ошибке открытия отсутствующего файла.
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+#[rustfmt::skip]
 fn open__reports_missing_file_code_and_path() -> io::Result<()> {
+
   let directory: tempfile::TempDir = tempfile::tempdir()?;
   let path: PathBuf = directory.path()
                                .join("missing");
-  let file_system: OsFileSystem = OsFileSystem;
+  let file_system: BlockingFileSystem = BlockingFileSystem;
 
   //
   //
@@ -35,12 +37,14 @@ fn open__reports_missing_file_code_and_path() -> io::Result<()> {
 
 /// Проверяет запись и чтение со смещением, нули после расширения и ошибку чтения с конца файла.
 #[test]
+#[rustfmt::skip]
 fn writes_and_reads_real_file_at_offsets() -> io::Result<()> {
+
   let directory: tempfile::TempDir = tempfile::tempdir()?;
-  let file_system: OsFileSystem = OsFileSystem;
+  let file_system: BlockingFileSystem = BlockingFileSystem;
   let path: PathBuf = directory.path()
                                .join("segments");
-  let file: Box<dyn StorageFile> = file_system.open(&path, FileMode::CreateNew)?;
+  let file: Box<dyn SyncStorageFile> = file_system.open(&path, FileMode::CreateNew)?;
 
   let mut bytes: [u8; 4] = [0; 4];
 
@@ -52,7 +56,7 @@ fn writes_and_reads_real_file_at_offsets() -> io::Result<()> {
   file.sync_all()?;
   file_system.sync_directory(directory.path())?;
   drop(file);
-  let reopened: Box<dyn StorageFile> = file_system.open(&path, FileMode::Read)?;
+  let reopened: Box<dyn SyncStorageFile> = file_system.open(&path, FileMode::Read)?;
   reopened.read_exact_at(1, &mut bytes)?;
   let end_of_file: io::Result<()> = reopened.read_exact_at(6, &mut [0]);
   //
@@ -76,9 +80,11 @@ fn writes_and_reads_real_file_at_offsets() -> io::Result<()> {
 /// Проверяет, что перечисление каталога возвращает только имена его непосредственных записей.
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+#[rustfmt::skip]
 fn read_dir_names__returns_immediate_entry_names() -> io::Result<()> {
+
   let directory: tempfile::TempDir = tempfile::tempdir()?;
-  let file_system: OsFileSystem = OsFileSystem;
+  let file_system: BlockingFileSystem = BlockingFileSystem;
   fs::write(directory.path()
                      .join("75.meta"),
             b"meta")?;
@@ -102,9 +108,11 @@ fn read_dir_names__returns_immediate_entry_names() -> io::Result<()> {
 /// Проверяет, что создание нового файла отклоняет существующий путь, а открытие с созданием сохраняет его содержимое.
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+#[rustfmt::skip]
 fn open__does_not_truncate_existing_files_in_creation_modes() -> io::Result<()> {
+
   let directory: tempfile::TempDir = tempfile::tempdir()?;
-  let file_system: OsFileSystem = OsFileSystem;
+  let file_system: BlockingFileSystem = BlockingFileSystem;
   let path: PathBuf = directory.path()
                                .join("75.meta");
   fs::write(&path, b"meta")?;
@@ -114,7 +122,7 @@ fn open__does_not_truncate_existing_files_in_creation_modes() -> io::Result<()> 
   let duplicate: Option<io::ErrorKind> = file_system.open(&path, FileMode::CreateNew)
                                                     .err()
                                                     .map(|error: io::Error| error.kind());
-  let existing: Box<dyn StorageFile> = file_system.open(&path, FileMode::CreateIfMissing)?;
+  let existing: Box<dyn SyncStorageFile> = file_system.open(&path, FileMode::CreateIfMissing)?;
   //
   //
 
@@ -128,14 +136,16 @@ fn open__does_not_truncate_existing_files_in_creation_modes() -> io::Result<()> 
 /// Проверяет, что ОС отклоняет вторую монопольную блокировку и разрешает её после закрытия первого дескриптора.
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+#[rustfmt::skip]
 fn try_lock__releases_exclusive_lock_when_owner_closes() -> io::Result<()> {
+
   let directory: tempfile::TempDir = tempfile::tempdir()?;
-  let file_system: OsFileSystem = OsFileSystem;
+  let file_system: BlockingFileSystem = BlockingFileSystem;
   let path: PathBuf = directory.path()
                                .join("75.meta");
 
-  let owner: Box<dyn StorageFile> = file_system.open(&path, FileMode::CreateNew)?;
-  let other: Box<dyn StorageFile> = file_system.open(&path, FileMode::ReadWrite)?;
+  let owner: Box<dyn SyncStorageFile> = file_system.open(&path, FileMode::CreateNew)?;
+  let other: Box<dyn SyncStorageFile> = file_system.open(&path, FileMode::ReadWrite)?;
 
   //
   //

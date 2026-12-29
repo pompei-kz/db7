@@ -19,9 +19,11 @@ use support::options;
 
 /// Проверяет относительный путь сегмента и переиспользование свободных сегментов DATA и APPENDIX после повторного открытия.
 #[tokio::test]
+#[rustfmt::skip]
 async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
+
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 2048, fs.clone()));
 
   let expected_structure: PathBuf = fs.directory()
@@ -47,12 +49,12 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
   }
   let data_size: u64 = fs.open(&fs.directory()
                                   .join("75.0"),
-                               FileMode::Read)?
-                         .size_bytes()?;
+                               FileMode::Read).await?
+                         .size_bytes().await?;
   let appendix_size: u64 = fs.open(&fs.directory()
                                       .join("75.appendix.1"),
-                                   FileMode::Read)?
-                             .size_bytes()?;
+                                   FileMode::Read).await?
+                             .size_bytes().await?;
   table.release_segment(Data, SegmentIndex(0))
        .await?;
   table.release_segment(Data, SegmentIndex(2))
@@ -76,18 +78,18 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
                                         .await?];
   let data_size_after_reuse: u64 = fs.open(&fs.directory()
                                               .join("75.1"),
-                                           FileMode::Read)?
-                                     .size_bytes()?;
+                                           FileMode::Read).await?
+                                     .size_bytes().await?;
   let appendix_size_after_reuse: u64 = fs.open(&fs.directory()
                                                   .join("75.appendix.0"),
-                                               FileMode::Read)?
-                                         .size_bytes()?;
+                                               FileMode::Read).await?
+                                         .size_bytes().await?;
   let extended: SegmentIndex = table.allocate_segment(Data)
                                     .await?;
   let data_size_after_extension: u64 = fs.open(&fs.directory()
                                                   .join("75.1"),
-                                               FileMode::Read)?
-                                         .size_bytes()?;
+                                               FileMode::Read).await?
+                                         .size_bytes().await?;
   //
   //
 
@@ -117,10 +119,12 @@ async fn reuses_empty_segments_independently_after_reopen() -> io::Result<()> {
 
 /// Проверяет запись и чтение кортежей после повторного открытия при обеих ширинах ссылок, отказ при переполнении и запрет освобождения непустого сегмента.
 #[tokio::test]
+#[rustfmt::skip]
 async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Result<()> {
+
   for size in [65_536, 131_072] {
     let fs: Arc<MemoryFileSystem> = Arc::default();
-    let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+    let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
     let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, size, fs.clone()));
 
     let mut table: PhysicalTable = PhysicalTable::create(fs.directory(),
@@ -170,9 +174,11 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
 /// Проверяет, что открытие линии восстанавливает список с циклом и потерянным свободным сегментом, сохраняя выделенные сегменты.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+#[rustfmt::skip]
 async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated_segments() -> io::Result<()> {
+
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
 
   let mut table: PhysicalTable = PhysicalTable::create(fs.directory(), DataLineId::new(4), options(), cache.clone()).await?;
@@ -218,9 +224,11 @@ async fn open__rebuilds_orphaned_and_cyclic_free_lists_without_reusing_allocated
 /// Проверяет отказ при повторном открытии занятой линии и при чтении усечённого файла метаданных.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+#[rustfmt::skip]
 async fn open__rejects_simultaneous_ownership_and_truncated_meta() -> io::Result<()> {
+
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
 
   let table: PhysicalTable = PhysicalTable::create(fs.directory(), DataLineId::new(1), options(), cache.clone()).await?;
@@ -235,8 +243,8 @@ async fn open__rejects_simultaneous_ownership_and_truncated_meta() -> io::Result
   drop(table);
   fs.open(&fs.directory()
              .join("1.meta"),
-          FileMode::Write)?
-    .set_len(21)?;
+          FileMode::Write).await?
+    .set_len(21).await?;
   let truncated: io::Result<PhysicalTable> = PhysicalTable::open(fs.directory(), DataLineId::new(1), cache).await;
   //
   //

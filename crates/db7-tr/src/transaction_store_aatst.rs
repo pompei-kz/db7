@@ -16,11 +16,13 @@ use support::{FailingFileSystem, test_options};
 
 /// Проверяет раскладку состояний и родителей через границы байтов и файлов при бюджете в один сегмент.
 #[tokio::test]
+#[rustfmt::skip]
 async fn packs_states_and_parents_and_reopens_without_reusing_ids() -> io::Result<()> {
+
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let prefixes: DatabaseFilePrefixes = DatabaseFilePrefixes { transaction_prefix: "сделки".into(), wal_prefix: "WL".into() };
-  Database::create(fs.directory(), prefixes, fs.as_ref())?;
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  Database::create(fs.directory(), prefixes, fs.as_ref()).await?;
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 4, fs.clone()));
   let mut store: TransactionStore = TransactionStore::create(cache.clone(), test_options()).await?;
   let unissued: TransactionFullId = TransactionFullId { epoch: 0, short_id: TransactionShortId::new(1).unwrap() };
@@ -123,9 +125,11 @@ async fn packs_states_and_parents_and_reopens_without_reusing_ids() -> io::Resul
 
 /// Проверяет адресацию последнего короткого ID и повторную выдачу после подтверждённого перехода эпохи.
 #[tokio::test]
+#[rustfmt::skip]
 async fn requires_reuse_barrier_and_preserves_epoch_after_reopen() -> io::Result<()> {
+
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 4, fs.clone()));
   let mut store: TransactionStore = TransactionStore::create(cache.clone(), test_options()).await?;
   let old: TransactionFullId = store.begin(None)
@@ -187,12 +191,14 @@ async fn requires_reuse_barrier_and_preserves_epoch_after_reopen() -> io::Result
 /// Проверяет, что сбой записи сегмента или сбой перед публикацией оставляет неподтверждённый ID доступным для повторной выдачи.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+#[rustfmt::skip]
 async fn begin__restores_last_confirmed_boundary_after_io_failure() -> io::Result<()> {
+
   for fault in [1, 2] {
     let fs: Arc<FailingFileSystem> = Arc::default();
     let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.inner
                                                                                                .directory(),
-                                                                                             fs.as_ref())?);
+                                                                                             fs.as_ref()).await?);
     let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 4, fs.clone()));
     let mut store: TransactionStore = TransactionStore::create(cache.clone(), test_options()).await?;
     let confirmed: TransactionFullId = store.begin(None)
@@ -240,9 +246,11 @@ async fn begin__restores_last_confirmed_boundary_after_io_failure() -> io::Resul
 
 /// Проверяет доступность верхнего ID после оборачивания, долговечность эпохи и блокировку выдачи средней зоны.
 #[tokio::test]
+#[rustfmt::skip]
 async fn wraps_short_ids_without_retiring_the_high_zone() -> io::Result<()> {
+
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 4, fs.clone()));
   let mut store: TransactionStore = TransactionStore::create(cache.clone(), test_options()).await?;
   fs.write(fs.directory()

@@ -8,18 +8,108 @@ use super::*;
 #[path = "aa_database_for_tests.rs"]
 mod support;
 
-/// Проверяет код и оба пути при относительном результате канонизации корня БД.
-#[test]
+/// Проверяет асинхронное создание метаданных и повторное открытие БД с заданными префиксами.
+#[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-fn new__reports_nonabsolute_database_root_with_parameters() {
+#[rustfmt::skip]
+async fn create_async__persists_and_reopens_prefixes() -> io::Result<()> {
+
+  let fs: MemoryFileSystem = MemoryFileSystem::default();
+  let prefixes: DatabaseFilePrefixes = DatabaseFilePrefixes { transaction_prefix: "transactions".into(), wal_prefix: "journal".into() };
+
+  //
+  //
+  let created: Database = Database::create(fs.directory(), prefixes.clone(), &fs).await?;
+  let reopened: Database = Database::open(fs.directory(), &fs).await?;
+  //
+  //
+
+  assert_eq!(created.file_prefixes(), &prefixes);
+  assert_eq!(reopened.file_prefixes(), &prefixes);
+  assert_eq!(reopened.root(), fs.directory());
+  Ok(())
+}
+
+/// Проверяет асинхронные стандартные параметры и различение отсутствующего корня и метаданных.
+#[tokio::test]
+#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+#[rustfmt::skip]
+async fn open_or_new_async__uses_defaults_only_for_missing_metadata() -> io::Result<()> {
+
+  let fs: MemoryFileSystem = MemoryFileSystem::default();
+  let missing: PathBuf = fs.directory().join("missing");
+
+  //
+  //
+  let database: Database = Database::open_or_new(fs.directory(), &fs).await?;
+  let metadata_error: Option<DatabaseOpenError> = Database::open(fs.directory(), &fs).await.err();
+  let root_error: Option<DatabaseOpenError> = Database::open(&missing, &fs).await.err();
+  //
+  //
+
+  assert_eq!(database.file_prefixes(), &DatabaseFilePrefixes::default());
+  assert!(matches!(metadata_error, Some(DatabaseOpenError::MetadataNotFound(_, _))));
+  assert!(matches!(root_error, Some(DatabaseOpenError::RootNotFound(_, _))));
+  Ok(())
+}
+
+/// Проверяет создание и повторное открытие метаданных БД на реальной файловой системе.
+#[tokio::test]
+#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+#[rustfmt::skip]
+async fn create__writes_and_reopens_real_metadata() -> io::Result<()> {
+
+  let directory: tempfile::TempDir = tempfile::tempdir()?;
+  let fs: db7_fs::OsFileSystem = db7_fs::OsFileSystem::new();
+  let prefixes: DatabaseFilePrefixes = DatabaseFilePrefixes { transaction_prefix: "transactions".into(), wal_prefix: "journal".into() };
+
+  //
+  //
+  let created: Database = Database::create(directory.path(), prefixes.clone(), &fs).await?;
+  let reopened: Database = Database::open(directory.path(), &fs).await?;
+  //
+  //
+
+  assert_eq!(created.file_prefixes(), &prefixes);
+  assert_eq!(reopened.file_prefixes(), &prefixes);
+  Ok(())
+}
+
+/// Проверяет, что асинхронное открытие не подменяет повреждённые метаданные настройками по умолчанию.
+#[tokio::test]
+#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+#[rustfmt::skip]
+async fn open_or_new_async__propagates_corrupt_metadata() -> io::Result<()> {
+
+  let fs: MemoryFileSystem = MemoryFileSystem::default();
+  let path: PathBuf = fs.directory().join("db.meta");
+  fs.write(&path, b"corrupt")?;
+
+  //
+  //
+  let error: io::Error = Database::open_or_new(fs.directory(), &fs).await.err().unwrap();
+  //
+  //
+
+  assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+  assert_eq!(db7_err::find_db_error(&error).unwrap().code(), db7_err::ErrorCode::InvalidDatabaseMetadata);
+  Ok(())
+}
+
+/// Проверяет код и оба пути при относительном результате канонизации корня БД.
+#[tokio::test]
+#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
+#[rustfmt::skip]
+async fn new__reports_nonabsolute_database_root_with_parameters() {
+
   let fs: support::RelativeRootFileSystem = support::RelativeRootFileSystem;
   let requested: &std::path::Path = std::path::Path::new("/requested");
 
   //
   //
-  let error: io::Error = Database::new(requested, &fs).err()
+  let error: io::Error = Database::new(requested, &fs).await.err()
                                                       .unwrap();
-  let opened: DatabaseOpenError = Database::open(requested, &fs).err()
+  let opened: DatabaseOpenError = Database::open(requested, &fs).await.err()
                                                                 .unwrap();
   //
   //
@@ -43,18 +133,20 @@ fn new__reports_nonabsolute_database_root_with_parameters() {
 }
 
 /// Проверяет различение отсутствующего каталога и отсутствующих метаданных.
-#[test]
+#[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-fn open__distinguishes_missing_root_and_metadata() {
+#[rustfmt::skip]
+async fn open__distinguishes_missing_root_and_metadata() {
+
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let missing_root: PathBuf = fs.directory()
                                 .join("missing");
 
   //
   //
-  let root_error: Option<DatabaseOpenError> = Database::open(&missing_root, &fs).err();
-  let metadata_error: Option<DatabaseOpenError> = Database::open(fs.directory(), &fs).err();
-  let fallback_error: Option<io::Error> = Database::open_or_new(&missing_root, &fs).err();
+  let root_error: Option<DatabaseOpenError> = Database::open(&missing_root, &fs).await.err();
+  let metadata_error: Option<DatabaseOpenError> = Database::open(fs.directory(), &fs).await.err();
+  let fallback_error: Option<io::Error> = Database::open_or_new(&missing_root, &fs).await.err();
   //
   //
 
@@ -90,17 +182,19 @@ fn open__distinguishes_missing_root_and_metadata() {
 }
 
 /// Проверяет стандартные параметры при отсутствии метаданных и чтение сохранённых префиксов.
-#[test]
+#[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-fn open_or_new__uses_defaults_or_saved_prefixes() -> io::Result<()> {
+#[rustfmt::skip]
+async fn open_or_new__uses_defaults_or_saved_prefixes() -> io::Result<()> {
+
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let custom: DatabaseFilePrefixes = DatabaseFilePrefixes { transaction_prefix: "transactions".into(), wal_prefix: "journal".into() };
 
   //
   //
-  let defaults: Database = Database::open_or_new(fs.directory(), &fs)?;
-  Database::create(fs.directory(), custom.clone(), &fs)?;
-  let saved: Database = Database::open_or_new(fs.directory(), &fs)?;
+  let defaults: Database = Database::open_or_new(fs.directory(), &fs).await?;
+  Database::create(fs.directory(), custom.clone(), &fs).await?;
+  let saved: Database = Database::open_or_new(fs.directory(), &fs).await?;
   //
   //
 
@@ -110,19 +204,21 @@ fn open_or_new__uses_defaults_or_saved_prefixes() -> io::Result<()> {
 }
 
 /// Проверяет, что повреждённые метаданные не заменяются стандартными параметрами.
-#[test]
+#[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-fn open_or_new__propagates_invalid_metadata() -> io::Result<()> {
+#[rustfmt::skip]
+async fn open_or_new__propagates_invalid_metadata() -> io::Result<()> {
+
   let fs: MemoryFileSystem = MemoryFileSystem::default();
-  Database::create(fs.directory(), DatabaseFilePrefixes::default(), &fs)?;
+  Database::create(fs.directory(), DatabaseFilePrefixes::default(), &fs).await?;
   let path: PathBuf = fs.directory()
                         .join("db.meta");
-  let file: Box<dyn StorageFile> = fs.open(&path, FileMode::Write)?;
-  file.write_all_at(5, b"abcdefghijklmnop")?;
+  let file: Box<dyn StorageFile> = fs.open(&path, FileMode::Write).await?;
+  file.write_all_at(5, b"abcdefghijklmnop".to_vec()).await?;
 
   //
   //
-  let error: Option<io::Error> = Database::open_or_new(fs.directory(), &fs).err();
+  let error: Option<io::Error> = Database::open_or_new(fs.directory(), &fs).await.err();
   //
   //
 

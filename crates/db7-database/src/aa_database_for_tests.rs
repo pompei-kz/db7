@@ -1,28 +1,35 @@
 //! Файловая система с некорректной канонизацией для проверки диагностики БД.
 
-use db7_fs::{FileMode, FileSystem, StorageFile};
+use db7_fs::{FileFuture, FileMode, FileSystem, StorageFile};
 use std::{
   ffi::OsString,
-  io,
   path::{Path, PathBuf},
 };
 
 pub(super) struct RelativeRootFileSystem;
 
 impl FileSystem for RelativeRootFileSystem {
-  fn canonicalize_directory(&self, _: &Path) -> io::Result<PathBuf> {
-    Ok(PathBuf::from("relative/root"))
+  #[rustfmt::skip]
+  fn canonicalize_directory<'a>(&'a self, _: &'a Path) -> FileFuture<'a, PathBuf> {
+
+    Box::pin(async { Ok(PathBuf::from("relative/root")) })
   }
 
-  fn read_dir_names(&self, _: &Path) -> io::Result<Vec<OsString>> {
+  #[rustfmt::skip]
+  fn read_dir_names<'a>(&'a self, _: &'a Path) -> FileFuture<'a, Vec<OsString>> {
+
     unreachable!()
   }
 
-  fn open(&self, _: &Path, _: FileMode) -> io::Result<Box<dyn StorageFile>> {
+  #[rustfmt::skip]
+  fn open<'a>(&'a self, _: &'a Path, _: FileMode) -> FileFuture<'a, Box<dyn StorageFile>> {
+
     unreachable!()
   }
 
-  fn sync_directory(&self, _: &Path) -> io::Result<()> {
+  #[rustfmt::skip]
+  fn sync_directory<'a>(&'a self, _: &'a Path) -> FileFuture<'a, ()> {
+
     unreachable!()
   }
 }

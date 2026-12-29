@@ -2,23 +2,25 @@
 //!
 //! Покрывают размеры полей, префиксы UTF-8 и отказы при повреждении или конфликте имён.
 
-use db7_fs::MemoryFileSystem;
+use db7_fs::{FileSystem, MemoryFileSystem, StorageFile};
 
 use crate::Database;
 
 use super::*;
 
 /// Проверяет начальные значения, сохранение префиксов UTF-8 и фиксированную раскладку.
-#[test]
-fn stores_default_and_custom_prefixes() -> io::Result<()> {
+#[tokio::test]
+#[rustfmt::skip]
+async fn stores_default_and_custom_prefixes() -> io::Result<()> {
+
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let custom: DatabaseFilePrefixes = DatabaseFilePrefixes { transaction_prefix: "сделки".into(), wal_prefix: "журнал".into() };
 
   //
   //
-  let defaults: Database = Database::new(fs.directory(), &fs)?;
-  Database::create(fs.directory(), custom.clone(), &fs)?;
-  let reopened: Database = Database::open(fs.directory(), &fs)?;
+  let defaults: Database = Database::new(fs.directory(), &fs).await?;
+  Database::create(fs.directory(), custom.clone(), &fs).await?;
+  let reopened: Database = Database::open(fs.directory(), &fs).await?;
   let bytes: Vec<u8> = fs.read(fs.directory()
                                  .join("db.meta"))?;
   //
@@ -36,8 +38,10 @@ fn stores_default_and_custom_prefixes() -> io::Result<()> {
 }
 
 /// Проверяет лимит в 15 байт, запрет разделителей и совпадающих префиксов.
-#[test]
-fn rejects_oversize_and_colliding_prefixes() {
+#[tokio::test]
+#[rustfmt::skip]
+async fn rejects_oversize_and_colliding_prefixes() {
+
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let collision: DatabaseFilePrefixes = DatabaseFilePrefixes { transaction_prefix: "журнал".into(), wal_prefix: "ЖУРНАЛ".into() };
 
@@ -47,7 +51,7 @@ fn rejects_oversize_and_colliding_prefixes() {
   let too_long: io::Result<()> =
     DatabaseFilePrefixes { transaction_prefix: "аааааааа".into(), ..DatabaseFilePrefixes::default() }.validate();
   let separator: io::Result<()> = validate_file_prefix("tr/other");
-  let conflicting: io::Result<Database> = Database::create(fs.directory(), collision, &fs);
+  let conflicting: io::Result<Database> = Database::create(fs.directory(), collision, &fs).await;
   //
   //
 
@@ -68,19 +72,21 @@ fn rejects_oversize_and_colliding_prefixes() {
 }
 
 /// Проверяет, что поле без завершающего нуля считается повреждённым.
-#[test]
+#[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-fn open__rejects_prefix_without_terminator() -> io::Result<()> {
+#[rustfmt::skip]
+async fn open__rejects_prefix_without_terminator() -> io::Result<()> {
+
   let fs: MemoryFileSystem = MemoryFileSystem::default();
-  Database::create(fs.directory(), DatabaseFilePrefixes::default(), &fs)?;
+  Database::create(fs.directory(), DatabaseFilePrefixes::default(), &fs).await?;
   let path: std::path::PathBuf = fs.directory()
                                    .join("db.meta");
-  let file: Box<dyn StorageFile> = fs.open(&path, FileMode::Write)?;
-  file.write_all_at(5, b"abcdefghijklmnop")?;
+  let file: Box<dyn StorageFile> = fs.open(&path, FileMode::Write).await?;
+  file.write_all_at(5, b"abcdefghijklmnop".to_vec()).await?;
 
   //
   //
-  let error: Option<io::Error> = Database::open(fs.directory(), &fs).err()
+  let error: Option<io::Error> = Database::open(fs.directory(), &fs).await.err()
                                                                     .map(io::Error::from);
   //
   //
@@ -95,19 +101,21 @@ fn open__rejects_prefix_without_terminator() -> io::Result<()> {
 }
 
 /// Проверяет сохранение неверного префикса, пути и причины при чтении повреждённых метаданных.
-#[test]
+#[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-fn open__reports_invalid_stored_prefix_and_path() -> io::Result<()> {
+#[rustfmt::skip]
+async fn open__reports_invalid_stored_prefix_and_path() -> io::Result<()> {
+
   let fs: MemoryFileSystem = MemoryFileSystem::default();
-  Database::create(fs.directory(), DatabaseFilePrefixes::default(), &fs)?;
+  Database::create(fs.directory(), DatabaseFilePrefixes::default(), &fs).await?;
   let path: std::path::PathBuf = fs.directory()
                                    .join("db.meta");
-  let file: Box<dyn StorageFile> = fs.open(&path, FileMode::Write)?;
-  file.write_all_at(5, b"bad/name")?;
+  let file: Box<dyn StorageFile> = fs.open(&path, FileMode::Write).await?;
+  file.write_all_at(5, b"bad/name".to_vec()).await?;
 
   //
   //
-  let error: crate::DatabaseOpenError = Database::open(fs.directory(), &fs).err()
+  let error: crate::DatabaseOpenError = Database::open(fs.directory(), &fs).await.err()
                                                                            .unwrap();
   //
   //

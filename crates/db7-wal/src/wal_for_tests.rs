@@ -8,7 +8,7 @@ use std::{
 };
 
 use db7_common::ByteOrder;
-use db7_fs::{FileMode, FileSystem, MemoryFileSystem, StorageFile};
+use db7_fs::{FileFuture, FileMode, FileSystem, MemoryFileSystem, StorageFile};
 
 use crate::WalOptions;
 
@@ -29,28 +29,32 @@ pub(super) struct FailingDirectorySync {
 }
 
 impl FileSystem for FailingDirectorySync {
-  fn canonicalize_directory(&self, path: &Path) -> io::Result<PathBuf> {
-    self.inner
-        .canonicalize_directory(path)
+  #[rustfmt::skip]
+  fn canonicalize_directory<'a>(&'a self, path: &'a Path) -> FileFuture<'a, PathBuf> {
+
+    FileSystem::canonicalize_directory(&self.inner, path)
   }
 
-  fn read_dir_names(&self, directory: &Path) -> io::Result<Vec<std::ffi::OsString>> {
-    self.inner
-        .read_dir_names(directory)
+  #[rustfmt::skip]
+  fn read_dir_names<'a>(&'a self, directory: &'a Path) -> FileFuture<'a, Vec<std::ffi::OsString>> {
+
+    FileSystem::read_dir_names(&self.inner, directory)
   }
 
-  fn open(&self, path: &Path, mode: FileMode) -> io::Result<Box<dyn StorageFile>> {
-    self.inner
-        .open(path, mode)
+  #[rustfmt::skip]
+  fn open<'a>(&'a self, path: &'a Path, mode: FileMode) -> FileFuture<'a, Box<dyn StorageFile>> {
+
+    FileSystem::open(&self.inner, path, mode)
   }
 
-  fn sync_directory(&self, directory: &Path) -> io::Result<()> {
-    if self.fail_next
-           .swap(false, std::sync::atomic::Ordering::SeqCst)
-    {
-      return Err(io::Error::other("simulated directory sync failure"));
-    }
-    self.inner
-        .sync_directory(directory)
+  #[rustfmt::skip]
+  fn sync_directory<'a>(&'a self, directory: &'a Path) -> FileFuture<'a, ()> {
+
+    Box::pin(async move {
+      if self.fail_next.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return Err(io::Error::other("simulated directory sync failure"));
+      }
+      FileSystem::sync_directory(&self.inner, directory).await
+    })
   }
 }

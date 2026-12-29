@@ -8,7 +8,7 @@ use std::{
   sync::atomic::{AtomicU8, Ordering},
 };
 
-use db7_fs::{FileMode, FileSystem, MemoryFileSystem, StorageFile};
+use db7_fs::{FileFuture, FileMode, FileSystem, MemoryFileSystem, StorageFile};
 
 use crate::TransactionOptions;
 
@@ -29,37 +29,37 @@ pub(super) struct FailingFileSystem {
 }
 
 impl FileSystem for FailingFileSystem {
-  fn canonicalize_directory(&self, path: &Path) -> io::Result<PathBuf> {
-    self.inner
-        .canonicalize_directory(path)
+  #[rustfmt::skip]
+  fn canonicalize_directory<'a>(&'a self, path: &'a Path) -> FileFuture<'a, PathBuf> {
+
+    FileSystem::canonicalize_directory(&self.inner, path)
   }
 
-  fn read_dir_names(&self, directory: &Path) -> io::Result<Vec<std::ffi::OsString>> {
-    self.inner
-        .read_dir_names(directory)
+  #[rustfmt::skip]
+  fn read_dir_names<'a>(&'a self, directory: &'a Path) -> FileFuture<'a, Vec<std::ffi::OsString>> {
+
+    FileSystem::read_dir_names(&self.inner, directory)
   }
 
-  fn open(&self, path: &Path, mode: FileMode) -> io::Result<Box<dyn StorageFile>> {
-    if matches!(mode, FileMode::Write)
-       && path.ends_with("tr.parent.2")
-       && self.fault
-              .compare_exchange(1, 0, Ordering::SeqCst, Ordering::SeqCst)
-              .is_ok()
-    {
-      return Err(io::Error::other("simulated transaction parent write failure"));
-    }
-    self.inner
-        .open(path, mode)
+  #[rustfmt::skip]
+  fn open<'a>(&'a self, path: &'a Path, mode: FileMode) -> FileFuture<'a, Box<dyn StorageFile>> {
+
+    Box::pin(async move {
+      if matches!(mode, FileMode::Write) && path.ends_with("tr.parent.2") && self.fault.compare_exchange(1, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        return Err(io::Error::other("simulated transaction parent write failure"));
+      }
+      FileSystem::open(&self.inner, path, mode).await
+    })
   }
 
-  fn sync_directory(&self, directory: &Path) -> io::Result<()> {
-    if self.fault
-           .compare_exchange(2, 0, Ordering::SeqCst, Ordering::SeqCst)
-           .is_ok()
-    {
-      return Err(io::Error::other("simulated failure before publishing the transaction ID"));
-    }
-    self.inner
-        .sync_directory(directory)
+  #[rustfmt::skip]
+  fn sync_directory<'a>(&'a self, directory: &'a Path) -> FileFuture<'a, ()> {
+
+    Box::pin(async move {
+      if self.fault.compare_exchange(2, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        return Err(io::Error::other("simulated failure before publishing the transaction ID"));
+      }
+      FileSystem::sync_directory(&self.inner, directory).await
+    })
   }
 }
