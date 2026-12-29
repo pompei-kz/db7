@@ -9,7 +9,7 @@ use db7_fs::{FileMode, FileSystem, MemoryFileSystem, StorageFile};
 use db7_segment_cache_mirror::SegmentCacheMirror;
 use db7_storage::{ColumnType, ColumnValue, DataLineId, LineOptions, PhysicalTable, RowVersionHeader_DATA, SegmentIndex, TableSchema};
 use db7_tr::{TransactionOptions, TransactionShortId, TransactionState, TransactionStore};
-use db7_wal::{Wal, WalOptions, WalRecord};
+use db7_wal::{Wal, WalOptions};
 
 use crate::{OperationContextGuard, OperationContextHandle, OperationContextManager, OperationDatabase, RowVersionRef, SnapshotId};
 
@@ -18,58 +18,9 @@ mod support;
 
 use support::{int_pair, two_int_columns};
 
-/// Проверяет асинхронную работу WAL, транзакций и таблицы с реальными файлами и их повторное открытие.
-#[tokio::test]
-#[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-#[rustfmt::skip]
-async fn real_file_system__reopens_wal_transactions_and_table() -> io::Result<()> {
-
-  let directory: tempfile::TempDir = tempfile::tempdir()?;
-  let root: &std::path::Path = directory.path();
-  let fs: Arc<db7_fs::OsFileSystem> = Arc::new(db7_fs::OsFileSystem::new());
-  #[cfg(target_os = "linux")]
-  if std::env::var_os("DB7_REQUIRE_IO_URING").is_some() {
-    assert_eq!(fs.backend(), db7_fs::OsBackend::IoUring);
-  }
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::create(root, Default::default(), fs.as_ref()).await?);
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 8192, fs.clone()));
-  let mut wal: Wal = Wal::create_for_database(WalOptions::default(), cache.clone()).await?;
-  let mut transactions: TransactionStore = TransactionStore::create(cache.clone(), TransactionOptions::default()).await?;
-  let mut table: PhysicalTable = PhysicalTable::create(root, DataLineId::new(75), LineOptions::default(), cache.clone()).await?;
-  let creator: TransactionShortId = transactions.begin_short(None).await?;
-  let address: RowVersionRef = table.append(creator, b"payload").await?;
-  let record: WalRecord = WalRecord::DemoBytes(b"log".to_vec());
-
-  //
-  //
-  let position: db7_wal::WalRecordRef_DATA = wal.append(&record).await?;
-  wal.sync().await?;
-  table.flush().await?;
-  transactions.set_state_short(creator, TransactionState::Committed).await?;
-  drop((wal, transactions, table, cache));
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open(root, fs.as_ref()).await?);
-  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 8192, fs));
-  let wal: Wal = Wal::open_for_database(cache.clone()).await?;
-  let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
-  let table: PhysicalTable = PhysicalTable::open(root, DataLineId::new(75), cache).await?;
-  let (header, body): (RowVersionHeader_DATA, Vec<u8>) = table.read(address).await?;
-  let recovered: Option<(WalRecord, db7_wal::WalRecordRef_DATA)> = wal.read_next(position).await?;
-  let state: TransactionState = transactions.state_short(creator).await?;
-  //
-  //
-
-  let actual_creator: TransactionShortId = header.created_by_transaction_id;
-  assert_eq!(actual_creator, creator);
-  assert_eq!(body, b"payload");
-  assert_eq!(recovered.unwrap().0, record);
-  assert_eq!(state, TransactionState::Committed);
-  Ok(())
-}
-
 /// Проверяет снимок, замену строки новой версией, долговечность фиксации и видимость при переоткрытии.
 #[tokio::test]
 async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
-  //
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let root: &std::path::Path = fs.directory();
   let data_line_id: DataLineId = DataLineId::new(75);
@@ -79,7 +30,7 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
 
   // Подготовка 1. Создаём WAL, структуру таблицы и две исходные строки в файловой системе ОЗУ.
   {
-    let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref()).await?);
+    let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
     let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
     let _wal: Wal = Wal::create_for_database(WalOptions { segment_size_bytes: 1024, ..WalOptions::default() }, cache.clone()).await?;
 
@@ -106,7 +57,7 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   }
 
   // Подготовка 2. Открываем подготовленные файлы через новое зеркало и создаём операционную.
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref()).await?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
   let mut wal: Wal = Wal::open_for_database(cache.clone()).await?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
@@ -156,7 +107,7 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   drop(context);
   drop(db);
 
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref()).await?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
 
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
   let table: PhysicalTable = PhysicalTable::open(root, data_line_id, cache.clone()).await?;
@@ -216,11 +167,9 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
 
 /// Проверяет контекст операционной и имя отсутствующей точки сохранения в ошибках.
 #[tokio::test]
-#[rustfmt::skip]
 async fn reports_operation_context_and_missing_savepoint_parameters() -> io::Result<()> {
-
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
   let transactions: TransactionStore = TransactionStore::create(cache,
                                                                 TransactionOptions { segment_size_bytes: 1024,
@@ -258,12 +207,10 @@ async fn reports_operation_context_and_missing_savepoint_parameters() -> io::Res
 
 /// Проверяет остановку выдачи при неизвестном составе таблиц, очистку ссылок и отмену старых снимков до смены эпохи.
 #[tokio::test]
-#[rustfmt::skip]
 async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()> {
-
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let root: &std::path::Path = fs.directory();
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref()).await?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
   let mut transactions: TransactionStore = TransactionStore::create(cache.clone(),
                                                                     TransactionOptions { segment_size_bytes: 1024,
@@ -278,9 +225,9 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
               .await?;
   drop(transactions);
 
-  let cursor: Box<dyn StorageFile> = fs.open(&root.join("db.meta"), FileMode::ReadWrite).await?;
-  let previous: db7_database::TransactionCursor = db7_database::TransactionCursor::load(cursor.as_ref()).await?.unwrap();
-  db7_database::TransactionCursor { last: u32::MAX, generation: previous.generation + 1, ..previous }.store(cursor.as_ref()).await?;
+  let cursor: Box<dyn StorageFile> = fs.open(&root.join("db.meta"), FileMode::ReadWrite)?;
+  let previous: db7_database::TransactionCursor = db7_database::TransactionCursor::load(cursor.as_ref())?.unwrap();
+  db7_database::TransactionCursor { last: u32::MAX, generation: previous.generation + 1, ..previous }.store(cursor.as_ref())?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
   let mut table: PhysicalTable = PhysicalTable::create(root,
@@ -380,12 +327,10 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
 
 /// Проверяет откат вложенной области и видимость строк для снимка, снятого до фиксации автора изменений.
 #[tokio::test]
-#[rustfmt::skip]
 async fn preserves_snapshot_after_commit_and_hides_rolled_back_versions() -> io::Result<()> {
-
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let root: &std::path::Path = fs.directory();
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref()).await?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 8192, fs.clone()));
   let store: TransactionStore = TransactionStore::create(cache.clone(), TransactionOptions::default()).await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(store));

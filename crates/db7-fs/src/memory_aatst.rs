@@ -4,14 +4,12 @@
 
 use std::{ffi::OsString, io, path::PathBuf};
 
-use super::{FileMode, MemoryFileSystem, SyncFileSystem, SyncStorageFile};
+use super::{FileMode, FileSystem, MemoryFileSystem, StorageFile};
 
 /// Проверяет ошибки открытия отсутствующего и уже созданного файла, а также сохранение данных при открытии на запись.
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-#[rustfmt::skip]
 fn open__honors_creation_modes_without_truncating() -> io::Result<()> {
-
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let path: PathBuf = fs.directory()
                         .join("segments");
@@ -21,12 +19,12 @@ fn open__honors_creation_modes_without_truncating() -> io::Result<()> {
   let missing: Option<io::ErrorKind> = fs.open(&path, FileMode::Read)
                                          .err()
                                          .map(|error: io::Error| error.kind());
-  let file: Box<dyn SyncStorageFile> = fs.open(&path, FileMode::CreateNew)?;
+  let file: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateNew)?;
   file.write_all_at(0, b"abc")?;
   let duplicate: Option<io::ErrorKind> = fs.open(&path, FileMode::CreateNew)
                                            .err()
                                            .map(|error: io::Error| error.kind());
-  let reopened: Box<dyn SyncStorageFile> = fs.open(&path, FileMode::CreateIfMissing)?;
+  let reopened: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateIfMissing)?;
   //
   //
 
@@ -41,16 +39,14 @@ fn open__honors_creation_modes_without_truncating() -> io::Result<()> {
 /// Проверяет, что права открытого дескриптора ограничивают чтение, запись и изменение размера.
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-#[rustfmt::skip]
 fn open__enforces_handle_access_modes() -> io::Result<()> {
-
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let path: PathBuf = fs.directory()
                         .join("segments");
   fs.write(&path, b"abc")?;
 
-  let reader: Box<dyn SyncStorageFile> = fs.open(&path, FileMode::Read)?;
-  let writer: Box<dyn SyncStorageFile> = fs.open(&path, FileMode::Write)?;
+  let reader: Box<dyn StorageFile> = fs.open(&path, FileMode::Read)?;
+  let writer: Box<dyn StorageFile> = fs.open(&path, FileMode::Write)?;
   let mut byte: [u8; 1] = [0];
 
   //
@@ -78,15 +74,13 @@ fn open__enforces_handle_access_modes() -> io::Result<()> {
 /// Проверяет запись по смещению и заполнение нулями промежутка между старым концом файла и новыми данными.
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-#[rustfmt::skip]
 fn write_all_at__zero_fills_gap_and_preserves_existing_bytes() -> io::Result<()> {
-
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let path: PathBuf = fs.directory()
                         .join("segments");
   fs.write(&path, [1, 2])?;
 
-  let writer: Box<dyn SyncStorageFile> = fs.open(&path, FileMode::Write)?;
+  let writer: Box<dyn StorageFile> = fs.open(&path, FileMode::Write)?;
 
   //
   //
@@ -101,15 +95,13 @@ fn write_all_at__zero_fills_gap_and_preserves_existing_bytes() -> io::Result<()>
 /// Проверяет, что после усечения чтение за концом файла возвращает ошибку, а повторное расширение заполняется нулями.
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-#[rustfmt::skip]
 fn set_len__discards_truncated_bytes_and_zero_fills_extension() -> io::Result<()> {
-
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let path: PathBuf = fs.directory()
                         .join("segments");
   fs.write(&path, [1, 2, 3, 4])?;
 
-  let file: Box<dyn SyncStorageFile> = fs.open(&path, FileMode::ReadWrite)?;
+  let file: Box<dyn StorageFile> = fs.open(&path, FileMode::ReadWrite)?;
   let mut bytes: [u8; 2] = [0; 2];
 
   //
@@ -138,14 +130,12 @@ fn set_len__discards_truncated_bytes_and_zero_fills_extension() -> io::Result<()
 /// Проверяет, что второй дескриптор получает отказ, пока первый удерживает монопольную блокировку.
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-#[rustfmt::skip]
 fn try_lock__releases_exclusive_lock_when_owner_closes() -> io::Result<()> {
-
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let path: PathBuf = fs.directory()
                         .join("75.meta");
-  let owner: Box<dyn SyncStorageFile> = fs.open(&path, FileMode::CreateNew)?;
-  let other: Box<dyn SyncStorageFile> = fs.open(&path, FileMode::ReadWrite)?;
+  let owner: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateNew)?;
+  let other: Box<dyn StorageFile> = fs.open(&path, FileMode::ReadWrite)?;
 
   //
   //
@@ -166,9 +156,7 @@ fn try_lock__releases_exclusive_lock_when_owner_closes() -> io::Result<()> {
 /// Проверяет, что после переименования старое имя исчезает, а открытый дескриптор по-прежнему читает тот же файл.
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-#[rustfmt::skip]
 fn rename__updates_directory_and_preserves_open_handle() -> io::Result<()> {
-
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let original: PathBuf = fs.directory()
                             .join("original");
@@ -176,7 +164,7 @@ fn rename__updates_directory_and_preserves_open_handle() -> io::Result<()> {
                            .join("renamed");
   fs.write(&original, b"abc")?;
 
-  let open: Box<dyn SyncStorageFile> = fs.open(&original, FileMode::ReadWrite)?;
+  let open: Box<dyn StorageFile> = fs.open(&original, FileMode::ReadWrite)?;
 
   //
   //

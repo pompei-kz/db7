@@ -8,12 +8,10 @@ use super::*;
 
 /// Проверяет линию с ID 0, очистку слота, сохранение соседних адресов и чтение заголовков в порядке байтов линии.
 #[tokio::test]
-#[rustfmt::skip]
 async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Result<()> {
-
   let data_line_id: DataLineId = DataLineId::new(0);
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 8192, fs.clone()));
   let table: PhysicalTable = PhysicalTable::create(fs.directory(), data_line_id, LineOptions::default(), cache.clone()).await?;
   drop(table);
@@ -25,8 +23,8 @@ async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Res
   };
   let meta: Box<dyn StorageFile> = fs.open(&fs.directory()
                                               .join("0.meta"),
-                                           FileMode::Write).await?;
-  meta.write_all_at(10, vec![order as u8]).await?;
+                                           FileMode::Write)?;
+  meta.write_all_at(10, &[order as u8])?;
   drop(meta);
 
   let creator: TransactionShortId = TransactionShortId::new(0x0102_0304).unwrap();

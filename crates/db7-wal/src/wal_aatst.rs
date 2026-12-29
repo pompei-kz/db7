@@ -14,12 +14,10 @@ use support::{FailingDirectorySync, options};
 
 /// Проверяет разделение заголовка между файлами при бюджете кеша в один сегмент и чтение после переоткрытия.
 #[tokio::test]
-#[rustfmt::skip]
 async fn crosses_file_boundaries_and_preserves_record_order() -> io::Result<()> {
-
   for order in [ByteOrder::LittleEndian, ByteOrder::BigEndian] {
     let fs: Arc<MemoryFileSystem> = Arc::default();
-    let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
+    let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
     let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 16, fs.clone()));
     let mut wal: Wal = Wal::create_default(fs.directory(), options(order), cache.clone()).await?;
 
@@ -72,11 +70,9 @@ async fn crosses_file_boundaries_and_preserves_record_order() -> io::Result<()> 
 /// Проверяет игнорирование записанного, но не подтверждённого хвоста и его переиспользование после открытия.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-#[rustfmt::skip]
 async fn open__ignores_unconfirmed_tail_and_reuses_its_address() -> io::Result<()> {
-
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 16, fs.clone()));
   let mut wal: Wal = Wal::create(fs.directory(), "journal", options(ByteOrder::LittleEndian), cache.clone()).await?;
   let first: WalRecord = WalRecord::DemoBytes(vec![0; 10]);
@@ -112,7 +108,7 @@ async fn open__ignores_unconfirmed_tail_and_reuses_its_address() -> io::Result<(
   assert_eq!(replacement_ref, original_end);
   assert_eq!(read, Some((replacement, end)));
 
-  assert!(fs.read_dir_names(fs.directory()).await?
+  assert!(fs.read_dir_names(fs.directory())?
             .contains(&std::ffi::OsString::from("journal.meta")));
   Ok(())
 }
@@ -120,11 +116,9 @@ async fn open__ignores_unconfirmed_tail_and_reuses_its_address() -> io::Result<(
 /// Проверяет, что ошибка сброса метаданных БД сохраняет Redo, а успешный сброс продвигает его к следующей записи.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-#[rustfmt::skip]
 async fn checkpoint__publishes_redo_only_after_successful_flush() -> io::Result<()> {
-
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 32, fs.clone()));
   let mut wal: Wal = Wal::create(fs.directory(), "WL", options(ByteOrder::BigEndian), cache.clone()).await?;
   let record: WalRecord = WalRecord::DemoBytes(vec![42; 2]);
@@ -177,11 +171,9 @@ async fn checkpoint__publishes_redo_only_after_successful_flush() -> io::Result<
 /// Проверяет отказ при повреждении длины записи внутри подтверждённой области.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-#[rustfmt::skip]
 async fn read_next__rejects_truncated_confirmed_record() -> io::Result<()> {
-
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 16, fs.clone()));
   let mut wal: Wal = Wal::create(fs.directory(), "WL", options(ByteOrder::LittleEndian), cache.clone()).await?;
   let start: WalRecordRef_DATA = wal.append(&WalRecord::DemoBytes(vec![1]))
@@ -192,8 +184,8 @@ async fn read_next__rejects_truncated_confirmed_record() -> io::Result<()> {
 
   let path: PathBuf = fs.directory()
                         .join("WL.0");
-  let file: Box<dyn StorageFile> = fs.open(&path, FileMode::Write).await?;
-  file.write_all_at(0, 16u32.to_le_bytes().to_vec()).await?;
+  let file: Box<dyn StorageFile> = fs.open(&path, FileMode::Write)?;
+  file.write_all_at(0, &16u32.to_le_bytes())?;
   let reopened: Wal = Wal::open(fs.directory(), "WL", cache).await?;
 
   //
@@ -221,13 +213,11 @@ async fn read_next__rejects_truncated_confirmed_record() -> io::Result<()> {
 /// Проверяет, что сбой между синхронизацией сегментов и публикацией конца сохраняет предыдущую границу.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-#[rustfmt::skip]
 async fn sync__keeps_old_end_when_publication_is_interrupted() -> io::Result<()> {
-
   let fs: Arc<FailingDirectorySync> = Arc::default();
   let directory: &Path = fs.inner
                            .directory();
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(directory, fs.as_ref()).await?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(directory, fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 16, fs.clone()));
   let mut wal: Wal = Wal::create(directory, "WL", options(ByteOrder::LittleEndian), cache.clone()).await?;
   let record: WalRecord = WalRecord::DemoBytes(vec![7]);
@@ -265,11 +255,9 @@ async fn sync__keeps_old_end_when_publication_is_interrupted() -> io::Result<()>
 /// Проверяет сброс изменённого слота другой линии перед публикацией Redo WALRR.
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
-#[rustfmt::skip]
 async fn checkpoint__flushes_non_wal_slots_before_advancing_redo() -> io::Result<()> {
-
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 32, fs.clone()));
   let mut wal: Wal = Wal::create(fs.directory(), "WL", options(ByteOrder::LittleEndian), cache.clone()).await?;
   wal.append(&WalRecord::DemoBytes(vec![42]))
@@ -281,7 +269,7 @@ async fn checkpoint__flushes_non_wal_slots_before_advancing_redo() -> io::Result
                         .join("data.0");
   let key: SegmentKey = SegmentKey { line: cache.register_line(), path: PathBuf::from("data.0"), offset: 0 };
   fs.write(&path, [0; 16])?;
-  let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read).await?);
+  let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
   let pin: Pin = cache.get(&key, 16, &owner)
                       .await?;
   pin.modify(|bytes: &mut [u8]| bytes[0] = 42)
@@ -320,17 +308,15 @@ async fn checkpoint__flushes_non_wal_slots_before_advancing_redo() -> io::Result
 
 /// Проверяет создание и переоткрытие WAL с префиксом UTF-8 из метаданных БД.
 #[tokio::test]
-#[rustfmt::skip]
 async fn uses_database_prefix_for_wal_files() -> io::Result<()> {
-
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let prefixes: db7_database::DatabaseFilePrefixes =
     db7_database::DatabaseFilePrefixes { transaction_prefix: "tr".into(), wal_prefix: "журнал".into() };
-  db7_database::Database::create(fs.directory(), prefixes, fs.as_ref()).await?;
+  db7_database::Database::create(fs.directory(), prefixes, fs.as_ref())?;
 
   //
   //
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 16, fs.clone()));
   let mut wal: Wal = Wal::create_for_database(options(ByteOrder::LittleEndian), cache).await?;
   let start: WalRecordRef_DATA = wal.append(&WalRecord::DemoBytes(vec![1]))
@@ -339,7 +325,7 @@ async fn uses_database_prefix_for_wal_files() -> io::Result<()> {
      .await?;
   drop(wal);
 
-  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref()).await?);
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
 
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 16, fs.clone()));
   let reopened: Wal = Wal::open_for_database(cache).await?;
