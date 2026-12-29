@@ -15,7 +15,8 @@ use std::{
   },
 };
 
-use super::aa_storage::{FileMode, FileSystem, StorageFile};
+use super::blocking_storage::{SyncFileSystem, SyncStorageFile};
+use crate::FileMode;
 
 /// Независимая файловая система с одним каталогом хранилища и файлами в памяти.
 #[derive(Default)]
@@ -69,7 +70,7 @@ impl MemoryFileSystem {
 
   /// Возвращает содержимое файла целиком.
   pub fn read(&self, path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
-    let file: Box<dyn StorageFile> = self.open(path.as_ref(), FileMode::Read)?;
+    let file: Box<dyn SyncStorageFile> = self.open(path.as_ref(), FileMode::Read)?;
     let mut bytes: Vec<u8> = vec![0; file.size_bytes()? as usize];
     file.read_exact_at(0, &mut bytes)?;
     Ok(bytes)
@@ -77,7 +78,7 @@ impl MemoryFileSystem {
 
   /// Создаёт файл или заменяет его содержимое.
   pub fn write(&self, path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
-    let file: Box<dyn StorageFile> = self.open(path.as_ref(), FileMode::CreateIfMissing)?;
+    let file: Box<dyn SyncStorageFile> = self.open(path.as_ref(), FileMode::CreateIfMissing)?;
     file.set_len(0)?;
     file.write_all_at(0, bytes.as_ref())
   }
@@ -105,7 +106,7 @@ impl MemoryFileSystem {
   }
 }
 
-impl FileSystem for MemoryFileSystem {
+impl SyncFileSystem for MemoryFileSystem {
   fn canonicalize_directory(&self, path: &Path) -> io::Result<PathBuf> {
     if path == self.directory() {
       Ok(self.directory()
@@ -125,7 +126,7 @@ impl FileSystem for MemoryFileSystem {
            .collect())
   }
 
-  fn open(&self, path: &Path, mode: FileMode) -> io::Result<Box<dyn StorageFile>> {
+  fn open(&self, path: &Path, mode: FileMode) -> io::Result<Box<dyn SyncStorageFile>> {
     let name: &OsStr = self.file_name(path)?;
     let mut files: std::sync::MutexGuard<'_, HashMap<OsString, Arc<FileContents>>> = self.files
                                                                                          .lock()
@@ -154,7 +155,7 @@ impl FileSystem for MemoryFileSystem {
   }
 }
 
-impl StorageFile for MemoryFile {
+impl SyncStorageFile for MemoryFile {
   fn size_bytes(&self) -> io::Result<u64> {
     Ok(self.contents
            .bytes

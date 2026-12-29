@@ -32,9 +32,11 @@ pub(crate) struct SetState {
 /// Возвращает отсортированные номера файлов набора в каталоге `directory`.
 /// `prefix` — часть имени до номера, включая последнюю точку.
 /// Возвращает ошибку при пропуске номера, неверной записи числа или сбое чтения каталога.
-pub(crate) fn file_indices(file_system: &dyn FileSystem, directory: &Path, prefix: &str) -> io::Result<Vec<u64>> {
+#[rustfmt::skip]
+pub(crate) async fn file_indices(file_system: &dyn FileSystem, directory: &Path, prefix: &str) -> io::Result<Vec<u64>> {
+
   let mut files: Vec<u64> = Vec::new();
-  let names: Vec<std::ffi::OsString> = file_system.read_dir_names(directory)
+  let names: Vec<std::ffi::OsString> = file_system.read_dir_names(directory).await
                                                   .map_err(|error: io::Error| db7_err::with_path(p!(xsnUX5tAQf), error, directory))?;
 
   for name in names {
@@ -93,13 +95,15 @@ pub(crate) fn file_indices(file_system: &dyn FileSystem, directory: &Path, prefi
 /// `meta` задаёт размеры и число сегментов на файл, `head` — сохранённую голову списка.
 /// При повреждении цепочки перестраивает её по свободным сегментам и возвращает новую голову.
 /// Вызывающая сторона сохраняет голову в метаданных. Ошибки чтения и записи передаются ей.
-pub(crate) fn scan(file_system: &dyn FileSystem,
+#[rustfmt::skip]
+pub(crate) async fn scan(file_system: &dyn FileSystem,
                    directory: &Path,
                    prefix: &str,
                    meta: DataLineMeta,
                    head: Option<SegmentIndex>)
                    -> io::Result<SetState> {
-  let files: Vec<u64> = file_indices(file_system, directory, prefix)?;
+
+  let files: Vec<u64> = file_indices(file_system, directory, prefix).await?;
   let size: u64 = u64::from(meta.segment_size_bytes);
   let per_file: u64 = u64::from(meta.segment_count_on_file);
   let width: usize = index_width(size as usize);
@@ -109,9 +113,9 @@ pub(crate) fn scan(file_system: &dyn FileSystem,
 
   for file_index in &files {
     let path: std::path::PathBuf = directory.join(format!("{prefix}{file_index}"));
-    let file: Box<dyn StorageFile> = file_system.open(&path, FileMode::Read)
+    let file: Box<dyn StorageFile> = file_system.open(&path, FileMode::Read).await
                                                 .map_err(|error: io::Error| db7_err::with_path(p!(BmFxR1qfx7), error, &path))?;
-    let file_size: u64 = file.size_bytes()
+    let file_size: u64 = file.size_bytes().await
                              .map_err(|error: io::Error| db7_err::with_path(p!(cTko5aaDM0), error, &path))?;
     let segments: u64 = file_size / size;
     if !file_size.is_multiple_of(size) || segments > per_file || (Some(file_index) != files.last() && segments != per_file) {
@@ -124,7 +128,7 @@ pub(crate) fn scan(file_system: &dyn FileSystem,
                                            db7_err::ErrorParameter::Unsigned { name: "segments_per_file", value: per_file }]));
     }
     for slot in 0..segments {
-      file.read_exact_at(slot * size, &mut header_bytes)
+      header_bytes = file.read_exact_at(slot * size, header_bytes).await
           .map_err(|error: io::Error| {
             db7_err::with_parameters(db7_err::with_path(p!(x0OebKtXjb), error, &path),
                                      [db7_err::ErrorParameter::Unsigned { name: "offset", value: slot * size }])
@@ -153,19 +157,17 @@ pub(crate) fn scan(file_system: &dyn FileSystem,
     head
   } else {
     let mut rebuilt_head: Option<SegmentIndex> = None;
-    for index in free.keys()
-                     .copied()
-    {
+    for index in free.keys().copied() {
       let path: std::path::PathBuf = directory.join(format!("{prefix}{}", index / per_file));
-      let file: Box<dyn StorageFile> = file_system.open(&path, FileMode::Write)
+      let file: Box<dyn StorageFile> = file_system.open(&path, FileMode::Write).await
                                                   .map_err(|error: io::Error| db7_err::with_path(p!(JCzL2BQy2L), error, &path))?;
       SegmentHeader_DATA { state: SegmentState::Free { next_free_segment: rebuilt_head }, tuple_count: 0 }.write(&mut header_bytes, width);
-      file.write_all_at((index % per_file) * size, &header_bytes)
+      file.write_all_at((index % per_file) * size, header_bytes.clone()).await
           .map_err(|error: io::Error| {
             db7_err::with_parameters(db7_err::with_path(p!(TLVhuLCE4A), error, &path),
                                      [db7_err::ErrorParameter::Unsigned { name: "offset", value: (index % per_file) * size }])
           })?;
-      file.sync_data()
+      file.sync_data().await
           .map_err(|error: io::Error| db7_err::with_path(p!(keJhktcchO), error, &path))?;
       rebuilt_head = Some(SegmentIndex(index));
     }

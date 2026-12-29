@@ -68,29 +68,31 @@ pub struct PhysicalTable {
 
 impl PhysicalTable {
   /// Создаёт физическую таблицу с заголовками версий кортежей.
+  #[rustfmt::skip]
   pub async fn create(directory: impl AsRef<Path>,
                       id: DataLineId,
                       options: LineOptions,
                       cache: Arc<SegmentCacheMirror>)
                       -> io::Result<Self> {
+
     let line: DataLine<PhysicalTableLayout> = DataLine::create(directory, id, options, cache.clone()).await?;
     let path: PathBuf = line.structure_path()
                             .with_extension("versions");
     let fs: Arc<dyn FileSystem> = cache.file_system()
                                        .clone();
 
-    blocking::unblock(move || {
-      let file: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateNew)
+    db7_fs::complete_io("операция физической таблицы", async move {
+      let file: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateNew).await
                                          .map_err(|error: io::Error| db7_err::with_path(p!(gA8NIvGTQw), error, &path))?;
 
-      file.write_all_at(0, VERSION_MARKER)
+      file.write_all_at(0, VERSION_MARKER.to_vec()).await
           .map_err(|error: io::Error| db7_err::with_path(p!(iHkzY3aJQO), error, &path))?;
 
-      file.sync_all()
+      file.sync_all().await
           .map_err(|error: io::Error| db7_err::with_path(p!(K4B9sj7txR), error, &path))?;
 
       fs.sync_directory(path.parent()
-                            .expect("table directory"))
+                            .expect("table directory")).await
         .map_err(|error: io::Error| {
           db7_err::with_path(p!(Qy9IZkxb9X),
                              error,
@@ -105,26 +107,27 @@ impl PhysicalTable {
   /// Открывает существующую физическую таблицу монопольно, проверяет её тип и списки свободных сегментов.
   /// Определяет наличие заголовков версий по маркеру формата.
   /// Условия и ошибки описаны в [`DataLine::open`].
+  #[rustfmt::skip]
   pub async fn open(directory: impl AsRef<Path>, id: DataLineId, cache: Arc<SegmentCacheMirror>) -> io::Result<Self> {
+
     let line: DataLine<PhysicalTableLayout> = DataLine::open(directory, id, cache.clone()).await?;
     let path: PathBuf = line.structure_path()
                             .with_extension("versions");
     let fs: Arc<dyn FileSystem> = cache.file_system()
                                        .clone();
-    let versioned: bool = blocking::unblock(move || {
+    let versioned: bool = db7_fs::complete_io("операция физической таблицы", async move {
                             let file: Box<dyn StorageFile> =
-                              match fs.open(&path, FileMode::Read)
+                              match fs.open(&path, FileMode::Read).await
                                       .map_err(|error: io::Error| db7_err::with_path(p!(V26kiyuMj3), error, &path))
                               {
                                 Ok(file) => file,
                                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
                                 Err(error) => return Err(error),
                               };
-                            let mut bytes: [u8; 5] = [0; 5];
-                            file.read_exact_at(0, &mut bytes)
+                            let bytes: Vec<u8> = file.read_exact_at(0, vec![0; 5]).await
                                 .map_err(|error: io::Error| db7_err::with_path(p!(MuIxJ4szxB), error, &path))?;
                             let file_size: Option<u64> = if bytes == VERSION_MARKER {
-                              Some(file.size_bytes()
+                              Some(file.size_bytes().await
                                        .map_err(|error: io::Error| db7_err::with_path(p!(h5VecqOylM), error, &path))?)
                             } else {
                               None

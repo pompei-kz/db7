@@ -98,7 +98,9 @@ impl TransactionStore {
     Self::acquire(cache, None).await
   }
 
+  #[rustfmt::skip]
   async fn acquire(cache: Arc<SegmentCacheMirror>, create: Option<TransactionMeta>) -> io::Result<Self> {
+
     let fs: Arc<dyn FileSystem> = cache.file_system()
                                        .clone();
     let root: PathBuf = cache.database_root()
@@ -108,12 +110,12 @@ impl TransactionStore {
                               .transaction_prefix
                               .clone();
     let (lease, cursor_file, meta, overlapping): (Box<dyn StorageFile>, Box<dyn StorageFile>, TransactionMeta, bool) =
-      blocking::unblock(move || {
+      db7_fs::complete_io("операция транзакций", async move {
         let path: PathBuf = root.join(format!("{prefix}.meta"));
         if create.is_some() {
           let states: String = format!("{prefix}.state.");
           let parents: String = format!("{prefix}.parent.");
-          let names: Vec<std::ffi::OsString> = fs.read_dir_names(&root)
+          let names: Vec<std::ffi::OsString> = fs.read_dir_names(&root).await
                                                  .map_err(|error: io::Error| db7_err::with_path(p!(KvQy4vnifs), error, &root))?;
           for name in names {
             if name.to_str()
@@ -132,28 +134,28 @@ impl TransactionStore {
         } else {
           FileMode::ReadWrite
         };
-        let lease: Box<dyn StorageFile> = fs.open(&path, mode)
+        let lease: Box<dyn StorageFile> = fs.open(&path, mode).await
                                             .map_err(|error: io::Error| db7_err::with_path(p!(yDCjF1JWTp), error, &path))?;
-        lease.try_lock()
+        lease.try_lock().await
              .map_err(|error: io::Error| db7_err::with_path(p!(Rmid1MZEj2), error, &path))?;
         let mut meta: TransactionMeta = if let Some(meta) = create {
-          transaction_meta::store(lease.as_ref(), meta).map_err(|error: io::Error| {
+          transaction_meta::store(lease.as_ref(), meta).await.map_err(|error: io::Error| {
                                                          db7_err::with_parameter(error,
                                                                                  db7_err::ErrorParameter::Path { name: "path",
                                                                                                                  value: path.clone() })
                                                        })?;
-          fs.sync_directory(&root)
+          fs.sync_directory(&root).await
             .map_err(|error: io::Error| db7_err::with_path(p!(FWj7jXmfmv), error, &root))?;
           meta
         } else {
-          transaction_meta::load(lease.as_ref()).map_err(|error: io::Error| {
+          transaction_meta::load(lease.as_ref()).await.map_err(|error: io::Error| {
                                                   db7_err::with_parameter(error,
                                                                           db7_err::ErrorParameter::Path { name: "path",
                                                                                                           value: path.clone() })
                                                 })?
         };
         let cursor_path: PathBuf = root.join("db.meta");
-        let cursor_file: Box<dyn StorageFile> = match fs.open(&cursor_path, FileMode::ReadWrite)
+        let cursor_file: Box<dyn StorageFile> = match fs.open(&cursor_path, FileMode::ReadWrite).await
                                                         .map_err(|error: io::Error| db7_err::with_path(p!(Lnisjna1RT), error, &cursor_path))
         {
           Ok(file) => file,
@@ -161,16 +163,16 @@ impl TransactionStore {
             Database::create(&root,
                              db7_database::DatabaseFilePrefixes { transaction_prefix: prefix.clone(),
                                                                   ..db7_database::DatabaseFilePrefixes::default() },
-                             fs.as_ref())?;
-            fs.open(&cursor_path, FileMode::ReadWrite)
+                             fs.as_ref()).await?;
+            fs.open(&cursor_path, FileMode::ReadWrite).await
               .map_err(|error: io::Error| db7_err::with_path(p!(Bwgu9s1s0b), error, &cursor_path))?
           }
           Err(error) => return Err(error),
         };
-        cursor_file.try_lock()
+        cursor_file.try_lock().await
                    .map_err(|error: io::Error| db7_err::with_path(p!(mdopyTJXzQ), error, &cursor_path))?;
         let cursor: TransactionCursor =
-          match TransactionCursor::load(cursor_file.as_ref()).map_err(|error: io::Error| {
+          match TransactionCursor::load(cursor_file.as_ref()).await.map_err(|error: io::Error| {
                   db7_err::with_parameter(error, db7_err::ErrorParameter::Path { name: "path", value: cursor_path.clone() })
                 })? {
             Some(cursor) if create.is_none() => cursor,
@@ -181,7 +183,7 @@ impl TransactionStore {
                                                  db7_err::ErrorParameter::Path { name: "path", value: cursor_path.clone() }));
             }
             None
-              if cursor_file.size_bytes()
+              if cursor_file.size_bytes().await
                             .map_err(|error: io::Error| db7_err::with_path(p!(nxByAgWaQT), error, &cursor_path))?
                  <= 37 =>
             {
@@ -190,7 +192,7 @@ impl TransactionStore {
                                                                             .map_or(0, TransactionShortId::get),
                                                                   overlapping: false,
                                                                   generation: 0 };
-              cursor.store(cursor_file.as_ref())
+              cursor.store(cursor_file.as_ref()).await
                     .map_err(|error: io::Error| {
                       db7_err::with_parameter(error, db7_err::ErrorParameter::Path { name: "path", value: cursor_path.clone() })
                     })?;
@@ -295,7 +297,9 @@ impl TransactionStore {
 
   /// Выдаёт идентификатор новой активной транзакции и сохраняет её родителя, если он задан.
   /// Сохранённый интерфейс с полным ID. Для новых потребителей используется [`Self::begin_short`].
+  #[rustfmt::skip]
   pub async fn begin(&mut self, parent: Option<TransactionFullId>) -> io::Result<TransactionFullId> {
+
     self.ensure_ready()?;
     if let Some(parent) = parent {
       self.check_issued(parent)?;
@@ -362,9 +366,9 @@ impl TransactionStore {
                             .to_path_buf();
     let lease: Arc<dyn StorageFile> = self.lease
                                           .clone();
-    blocking::unblock(move || {
+    db7_fs::complete_io("операция транзакций", async move {
       let _lease: Arc<dyn StorageFile> = lease;
-      fs.sync_directory(&root)
+      fs.sync_directory(&root).await
         .map_err(|error: io::Error| db7_err::with_path(p!(dzaYy3OTfq), error, &root))
     }).await?;
     self.publish(self.meta
@@ -680,7 +684,9 @@ impl TransactionStore {
         .await
   }
 
+  #[rustfmt::skip]
   async fn ensure_segment(&self, key: &SegmentKey, set: &str) -> io::Result<()> {
+
     let size: u64 = self.meta
                         .options
                         .segment_size_bytes
@@ -707,16 +713,16 @@ impl TransactionStore {
                                       .clone();
     let lease: Arc<dyn StorageFile> = self.lease
                                           .clone();
-    blocking::unblock(move || {
+    db7_fs::complete_io("операция транзакций", async move {
       let _lease: Arc<dyn StorageFile> = lease;
       let mode: FileMode = if required_length == 0 {
         FileMode::CreateIfMissing
       } else {
         FileMode::Write
       };
-      let file: Box<dyn StorageFile> = fs.open(&path, mode)
+      let file: Box<dyn StorageFile> = fs.open(&path, mode).await
                                          .map_err(|error: io::Error| db7_err::with_path(p!(Msj5zN0W5m), error, &path))?;
-      let length: u64 = file.size_bytes()
+      let length: u64 = file.size_bytes().await
                             .map_err(|error: io::Error| db7_err::with_path(p!(gM1JzLUrcH), error, &path))?;
       if length < required_length {
         return Err(db7_err::with_parameters(invalid(p!(cyGu4CqDQg),
@@ -727,12 +733,12 @@ impl TransactionStore {
                                              db7_err::ErrorParameter::Unsigned { name: "required_size", value: required_length }]));
       }
       if length < end {
-        file.set_len(end)
+        file.set_len(end).await
             .map_err(|error: io::Error| {
               db7_err::with_parameter(db7_err::with_path(p!(zcmv1wjw5f), error, &path),
                                       db7_err::ErrorParameter::Unsigned { name: "length", value: end })
             })?;
-        file.sync_all()
+        file.sync_all().await
             .map_err(|error: io::Error| db7_err::with_path(p!(NMENglnp9a), error, &path))?;
       }
       Ok(())
@@ -757,7 +763,9 @@ impl TransactionStore {
         .await
   }
 
+  #[rustfmt::skip]
   async fn publish_cursor(&mut self, epoch: u32, last: Option<TransactionShortId>, overlapping: bool) -> io::Result<()> {
+
     let generation: u64 = self.meta
                               .generation
                               .checked_add(1)
@@ -777,9 +785,9 @@ impl TransactionStore {
     let cursor_path: PathBuf = self.cache
                                    .database_root()
                                    .join("db.meta");
-    blocking::unblock(move || {
+    db7_fs::complete_io("операция транзакций", async move {
       let _lease: Arc<dyn StorageFile> = lease;
-      cursor.store(file.as_ref())
+      cursor.store(file.as_ref()).await
             .map_err(|error: io::Error| db7_err::with_parameter(error, db7_err::ErrorParameter::Path { name: "path", value: cursor_path }))
     }).await?;
     self.meta

@@ -7,7 +7,6 @@ use db7_err::p;
 use std::io;
 
 use db7_common::{ByteOrder, crc32};
-use db7_fs::StorageFile;
 
 use crate::{TransactionOptions, TransactionShortId};
 
@@ -87,7 +86,9 @@ pub(crate) struct TransactionMeta {
   pub(crate) generation: u64,
 }
 
-pub(crate) fn store(file: &dyn StorageFile, meta: TransactionMeta) -> io::Result<()> {
+#[rustfmt::skip]
+pub(crate) async fn store(file: &dyn db7_fs::StorageFile, meta: TransactionMeta) -> io::Result<()> {
+
   let payload: MetaPayload_DATA = MetaPayload_DATA { header: *HEADER,
                                                      segment_size_bytes: meta.options
                                                                              .segment_size_bytes,
@@ -98,18 +99,18 @@ pub(crate) fn store(file: &dyn StorageFile, meta: TransactionMeta) -> io::Result
                                                                .map_or(0, TransactionShortId::get),
                                                      generation: meta.generation }.convert();
   let record: MetaRecord_DATA = MetaRecord_DATA { payload, checksum: ORDER.convert_u32(crc32(bytemuck::bytes_of(&payload))) };
-  file.write_all_at(meta.generation % 2 * SLOT_STRIDE, bytemuck::bytes_of(&record))
+  file.write_all_at(meta.generation % 2 * SLOT_STRIDE, bytemuck::bytes_of(&record).to_vec()).await
       .map_err(|error: io::Error| {
-        db7_err::with_parameters(db7_err::with_place(p!(thhk7zszbT), error),
+        db7_err::with_parameters(db7_err::with_place(p!(HLleotru6w), error),
                                  [db7_err::ErrorParameter::Unsigned { name: "generation", value: meta.generation },
                                   db7_err::ErrorParameter::Unsigned { name: "offset", value: meta.generation % 2 * SLOT_STRIDE },
                                   db7_err::ErrorParameter::Unsigned { name: "epoch",
                                                                       value: meta.epoch
                                                                                  .into() }])
       })?;
-  file.sync_all()
+  file.sync_all().await
       .map_err(|error: io::Error| {
-        db7_err::with_parameters(db7_err::with_place(p!(geQxyCdTV5), error),
+        db7_err::with_parameters(db7_err::with_place(p!(hIRWCK8yiN), error),
                                  [db7_err::ErrorParameter::Unsigned { name: "generation", value: meta.generation },
                                   db7_err::ErrorParameter::Unsigned { name: "epoch",
                                                                       value: meta.epoch
@@ -117,14 +118,16 @@ pub(crate) fn store(file: &dyn StorageFile, meta: TransactionMeta) -> io::Result
       })
 }
 
-pub(crate) fn load(file: &dyn StorageFile) -> io::Result<TransactionMeta> {
-  let first: Option<TransactionMeta> = read_slot(file, 0)?;
-  let second: Option<TransactionMeta> = read_slot(file, 1)?;
+#[rustfmt::skip]
+pub(crate) async fn load(file: &dyn db7_fs::StorageFile) -> io::Result<TransactionMeta> {
+
+  let first: Option<TransactionMeta> = read_slot(file, 0).await?;
+  let second: Option<TransactionMeta> = read_slot(file, 1).await?;
   [first, second].into_iter()
                  .flatten()
                  .max_by_key(|meta: &TransactionMeta| meta.generation)
                  .ok_or_else(|| {
-                   db7_err::with_parameter(db7_err::new(p!(xvVz2SrgcJ),
+                   db7_err::with_parameter(db7_err::new(p!(P8Hr0vy930),
                                                         db7_err::ErrorCode::NoValidTransactionMetadataCopy,
                                                         io::ErrorKind::InvalidData,
                                                         "no valid transaction metadata copy"),
@@ -132,18 +135,19 @@ pub(crate) fn load(file: &dyn StorageFile) -> io::Result<TransactionMeta> {
                  })
 }
 
-fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<TransactionMeta>> {
-  let mut bytes: [u8; SLOT_BYTES] = [0; SLOT_BYTES];
-  match file.read_exact_at(slot * SLOT_STRIDE, &mut bytes)
+#[rustfmt::skip]
+async fn read_slot(file: &dyn db7_fs::StorageFile, slot: u64) -> io::Result<Option<TransactionMeta>> {
+
+  let bytes: Vec<u8> = match file.read_exact_at(slot * SLOT_STRIDE, vec![0; SLOT_BYTES]).await
             .map_err(|error: io::Error| {
-              db7_err::with_parameters(db7_err::with_place(p!(FkBy6E5oK9), error),
+              db7_err::with_parameters(db7_err::with_place(p!(UiDuPL5tht), error),
                                        [db7_err::ErrorParameter::Unsigned { name: "slot", value: slot },
                                         db7_err::ErrorParameter::Unsigned { name: "offset", value: slot * SLOT_STRIDE }])
             }) {
-    Ok(()) => (),
+    Ok(bytes) => bytes,
     Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
     Err(error) => return Err(error),
-  }
+  };
   let record: MetaRecord_DATA = bytemuck::pod_read_unaligned(&bytes);
   let raw: MetaPayload_DATA = record.payload;
   let data: MetaPayload_DATA = raw.convert();

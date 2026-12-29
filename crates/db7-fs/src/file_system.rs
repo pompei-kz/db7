@@ -12,10 +12,11 @@ use std::{
   sync::Mutex,
 };
 
-use crate::aa_storage::{FileMode, FileSystem, StorageFile};
+use crate::FileMode;
+use crate::blocking_storage::{SyncFileSystem, SyncStorageFile};
 
 /// Файловая система операционной системы.
-pub struct OsFileSystem;
+pub(crate) struct BlockingFileSystem;
 
 /// Дескриптор ОС с блокировкой для операций, использующих общий указатель позиции.
 #[rustfmt::skip]
@@ -28,7 +29,7 @@ struct OsFile {
   path: PathBuf,
 }
 
-impl FileSystem for OsFileSystem {
+impl SyncFileSystem for BlockingFileSystem {
   fn canonicalize_directory(&self, path: &Path) -> io::Result<PathBuf> {
     fs::canonicalize(path).map_err(|error: io::Error| db7_err::with_path(p!(BsE6IufKDN), error, path))
   }
@@ -42,7 +43,7 @@ impl FileSystem for OsFileSystem {
                            .collect()
   }
 
-  fn open(&self, path: &Path, mode: FileMode) -> io::Result<Box<dyn StorageFile>> {
+  fn open(&self, path: &Path, mode: FileMode) -> io::Result<Box<dyn SyncStorageFile>> {
     let mut options: OpenOptions = OpenOptions::new();
     match mode {
       FileMode::Read => options.read(true),
@@ -71,7 +72,7 @@ impl FileSystem for OsFileSystem {
   }
 }
 
-impl StorageFile for OsFile {
+impl SyncStorageFile for OsFile {
   fn size_bytes(&self) -> io::Result<u64> {
     Ok(self.file
            .lock()

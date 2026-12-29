@@ -17,23 +17,7 @@ use event_listener::Event;
 use db7_database::Database;
 use db7_fs::{FileMode, FileSystem, StorageFile};
 
-/// Ключ сегмента в кеше. Объединяет идентификатор открытия линии, путь от корня БД и смещение в файле.
-///
-/// Например, для корня БД `/srv/db7` ключ с `path = "tables/75.0"` и `offset = 8192`
-/// указывает на байт 8192 файла `/srv/db7/tables/75.0`. В ключе хранится только `tables/75.0`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-#[rustfmt::skip]
-pub struct SegmentKey {
-
-  /// Идентификатор открытия линии в этом кеше.
-  pub line: u64,
-
-  /// Относительный путь к файлу сегментного набора от корня БД.
-  pub path: PathBuf,
-
-  /// Смещение начала сегмента от начала файла в байтах.
-  pub offset: u64,
-}
+use crate::SegmentKey;
 
 /// Содержимое сегмента и признак, что его изменения ещё нужно записать на диск.
 #[rustfmt::skip]
@@ -116,14 +100,14 @@ struct Index {
 }
 
 impl Index {
+  #[rustfmt::skip]
   fn record_access(&mut self, key: &SegmentKey) -> &mut Entry {
+
     self.sequence += 1;
     if self.sequence
            .is_multiple_of(1024)
     {
-      for entry in self.entries
-                       .values_mut()
-      {
+      for entry in self.entries.values_mut() {
         entry.uses /= 2;
       }
     }
@@ -159,38 +143,52 @@ pub struct SegmentCacheMirror {
 
 impl SegmentCacheMirror {
   /// Создаёт зеркало с общими параметрами БД, лимитом памяти в байтах и файловой системой этой БД.
+  #[rustfmt::skip]
   pub fn with_database(database: Arc<Database>, segment_memory_limit_bytes: usize, file_system: Arc<dyn FileSystem>) -> Self {
+
     Self { segment_memory_limit_bytes, file_system, database, index: Mutex::new(Index::default()), changed: Event::new() }
   }
 
   /// Возвращает общие параметры БД, с которыми создано зеркало.
+  #[rustfmt::skip]
   pub fn database(&self) -> &Database {
+
     &self.database
   }
 
   /// Возвращает канонический путь к корневому каталогу БД.
+  #[rustfmt::skip]
   pub fn database_root(&self) -> &Path {
+
     self.database
         .root()
   }
 
   /// Возвращает предел памяти для буферов сегментов в байтах.
+  #[rustfmt::skip]
   pub fn segment_memory_limit_bytes(&self) -> usize {
+
     self.segment_memory_limit_bytes
   }
 
   /// Возвращает суммарный размер буферов сегментов в кеше и резервов под текущие загрузки в байтах.
+  #[rustfmt::skip]
   pub fn bytes_in_use(&self) -> usize {
+
     self.index()
         .used
   }
 
   /// Возвращает файловую систему для открытия линий и их сегментов.
+  #[rustfmt::skip]
   pub fn file_system(&self) -> &Arc<dyn FileSystem> {
+
     &self.file_system
   }
 
+  #[rustfmt::skip]
   fn index(&self) -> MutexGuard<'_, Index> {
+
     self.index
         .lock()
         .expect("segment cache index poisoned")
@@ -199,7 +197,9 @@ impl SegmentCacheMirror {
   /// Регистрирует одно открытие линии и возвращает его уникальный в этом кеше идентификатор.
   ///
   /// Вызывает панику при исчерпании пространства идентификаторов.
+  #[rustfmt::skip]
   pub fn register_line(&self) -> u64 {
+
     let mut index: MutexGuard<'_, Index> = self.index();
     let key: u64 = index.next_line;
     index.next_line = key.checked_add(1)
@@ -211,7 +211,9 @@ impl SegmentCacheMirror {
   ///
   /// `line` — идентификатор, полученный от [`Self::register_line`]. Чтобы сохранить
   /// изменения, перед удалением вызовите [`Self::flush_line`].
+  #[rustfmt::skip]
   pub fn discard_line(&self, line: u64) {
+
     let mut index: MutexGuard<'_, Index> = self.index();
     let mut discarded: usize = 0;
     index.entries
@@ -238,7 +240,9 @@ impl SegmentCacheMirror {
   ///
   /// Возвращает ошибку при некорректном относительном пути, превышении бюджета
   /// кеша или сбое чтения либо записи при вытеснении.
+  #[rustfmt::skip]
   pub async fn get(self: &Arc<Self>, key: &SegmentKey, size: usize, owner: &Arc<dyn StorageFile>) -> io::Result<Pin> {
+
     if key.path
           .as_os_str()
           .is_empty()
@@ -246,7 +250,7 @@ impl SegmentCacheMirror {
               .components()
               .all(|component: Component<'_>| matches!(component, Component::Normal(_)))
     {
-      return Err(db7_err::with_parameter(db7_err::new(p!(fXX4VElE5R),
+      return Err(db7_err::with_parameter(db7_err::new(p!(hlKxzCQjU3),
                                                       db7_err::ErrorCode::SegmentPathMustBeRelativeToTheDatabaseRoot,
                                                       io::ErrorKind::InvalidInput,
                                                       "segment path must be relative to the database root"),
@@ -255,7 +259,7 @@ impl SegmentCacheMirror {
                                                                                    .clone() }));
     }
     if size > self.segment_memory_limit_bytes {
-      return Err(db7_err::with_parameter(db7_err::with_parameter(db7_err::new(p!(fpBYgOybvO),
+      return Err(db7_err::with_parameter(db7_err::with_parameter(db7_err::new(p!(XqgA83V9C4),
                                                                               db7_err::ErrorCode::SegmentExceedsCacheCapacity,
                                                                               io::ErrorKind::InvalidInput,
                                                                               "segment exceeds cache capacity"),
@@ -272,15 +276,17 @@ impl SegmentCacheMirror {
         Request::Ready(slot) => return Ok(slot),
         Request::Load(operation) => {
           let owner: Arc<dyn StorageFile> = Arc::clone(owner);
-          return blocking::unblock(move || operation.load(size, owner)).await;
+          return db7_fs::complete_io("операция кэша сегментов", async move { operation.load(size, owner).await }).await;
         }
-        Request::Evict(operation) => blocking::unblock(move || operation.evict()).await?,
+        Request::Evict(operation) => db7_fs::complete_io("операция кэша сегментов", async move { operation.evict().await }).await?,
         Request::Wait => listener.await,
       }
     }
   }
 
+  #[rustfmt::skip]
   fn request(self: &Arc<Self>, key: &SegmentKey, size: usize) -> Request {
+
     let mut index: MutexGuard<'_, Index> = self.index();
     if index.entries
             .contains_key(key)
@@ -317,7 +323,9 @@ impl SegmentCacheMirror {
     Request::Evict(Operation { cache: Arc::clone(self), key, original: Some(slot), finished: false })
   }
 
+  #[rustfmt::skip]
   fn pin(self: &Arc<Self>, entry: &mut Entry) -> Pin {
+
     let EntryState::Ready(slot): &EntryState = &entry.state else {
       unreachable!()
     };
@@ -329,19 +337,25 @@ impl SegmentCacheMirror {
   ///
   /// `line` — идентификатор, полученный от [`Self::register_line`]. При ошибке записи
   /// соответствующий слот сохраняет признак изменений для повторной попытки.
+  #[rustfmt::skip]
   pub async fn flush_line(self: &Arc<Self>, line: u64) -> io::Result<()> {
+
     self.flush_slots(Some(line))
         .await
   }
 
   /// Дожидается текущих операций зеркала и синхронизирует изменённые сегменты всех линий.
   /// Для согласованного контрольного сброса вызывающая сторона останавливает изменения до завершения вызова.
+  #[rustfmt::skip]
   pub async fn flush_all(self: &Arc<Self>) -> io::Result<()> {
+
     self.flush_slots(None)
         .await
   }
 
+  #[rustfmt::skip]
   async fn flush_slots(self: &Arc<Self>, line: Option<u64>) -> io::Result<()> {
+
     loop {
       let listener: event_listener::EventListener = self.changed
                                                         .listen();
@@ -356,7 +370,9 @@ impl SegmentCacheMirror {
     }
   }
 
+  #[rustfmt::skip]
   fn ready_slots(self: &Arc<Self>, line: Option<u64>) -> Option<Vec<Pin>> {
+
     let mut index: MutexGuard<'_, Index> = self.index();
     if index.entries
             .iter()
@@ -418,7 +434,9 @@ struct Operation {
 }
 
 impl Operation {
-  fn load(mut self, size: usize, owner: Arc<dyn StorageFile>) -> io::Result<Pin> {
+  #[rustfmt::skip]
+  async fn load(mut self, size: usize, owner: Arc<dyn StorageFile>) -> io::Result<Pin> {
+
     let path: PathBuf = self.cache
                             .database_root()
                             .join(&self.key
@@ -426,26 +444,18 @@ impl Operation {
     let file: Box<dyn StorageFile> = self.cache
                                          .file_system
                                          .open(&path, FileMode::Read)
+                                         .await
                                          .map_err(|error: io::Error| {
-                                           segment_io_error(p!(z8RX3bwsQv),
+                                           segment_io_error(p!(zt3UKfPGff),
                                                             error,
                                                             &path,
                                                             self.key
                                                                 .offset,
                                                             size)
                                          })?;
-    let mut bytes: Box<[u8]> = vec![0; size].into_boxed_slice();
-    file.read_exact_at(self.key
-                           .offset,
-                       &mut bytes)
-        .map_err(|error: io::Error| {
-          segment_io_error(p!(owUVUV1Yus),
-                           error,
-                           &path,
-                           self.key
-                               .offset,
-                           size)
-        })?;
+    let bytes: Vec<u8> = file.read_exact_at(self.key.offset, vec![0; size]).await
+                             .map_err(|error: io::Error| segment_io_error(p!(YgvqWCwCX7), error, &path, self.key.offset, size))?;
+    let bytes: Box<[u8]> = bytes.into_boxed_slice();
     let slot: Arc<Slot> = Arc::new(Slot { key: self.key
                                                    .clone(),
                                           owner: Arc::downgrade(&owner),
@@ -467,9 +477,11 @@ impl Operation {
     Ok(pin)
   }
 
-  fn evict(mut self) -> io::Result<()> {
+  #[rustfmt::skip]
+  async fn evict(mut self) -> io::Result<()> {
+
     if let Some(slot) = &self.original {
-      slot.write_back(&self.cache)?;
+      slot.write_back(&self.cache).await?;
     }
     self.original = None;
     self.remove_entry();
@@ -480,7 +492,9 @@ impl Operation {
     Ok(())
   }
 
+  #[rustfmt::skip]
   fn remove_entry(&self) {
+
     let mut index: MutexGuard<'_, Index> = self.cache
                                                .index();
     let entry: Entry = index.entries
@@ -491,7 +505,9 @@ impl Operation {
 }
 
 impl Drop for Operation {
+  #[rustfmt::skip]
   fn drop(&mut self) {
+
     if self.finished {
       return;
     }
@@ -514,22 +530,26 @@ impl Drop for Operation {
 }
 
 impl Slot {
-  fn write_back(&self, cache: &SegmentCacheMirror) -> io::Result<()> {
+  #[rustfmt::skip]
+  async fn write_back(&self, cache: &SegmentCacheMirror) -> io::Result<()> {
+
     let Some(_lease): Option<Arc<dyn StorageFile>> = self.owner
                                                          .upgrade()
     else {
       return Ok(());
     };
     let mut data: async_lock::RwLockWriteGuard<'_, SlotData> = self.data
-                                                                   .write_blocking();
+                                                                   .write()
+                                                                   .await;
     if data.dirty {
       let path: PathBuf = cache.database_root()
                                .join(&self.key
                                           .path);
       let file: Box<dyn StorageFile> = cache.file_system
                                             .open(&path, FileMode::Write)
+                                            .await
                                             .map_err(|error: io::Error| {
-                                              segment_io_error(p!(cU5r2aNw8H),
+                                              segment_io_error(p!(vWHHTjxVyC),
                                                                error,
                                                                &path,
                                                                self.key
@@ -539,9 +559,10 @@ impl Slot {
                                             })?;
       file.write_all_at(self.key
                             .offset,
-                        &data.bytes)
+                        data.bytes.to_vec())
+          .await
           .map_err(|error: io::Error| {
-            segment_io_error(p!(OePEtk4QAl),
+            segment_io_error(p!(iGHZrqMT1D),
                              error,
                              &path,
                              self.key
@@ -550,8 +571,9 @@ impl Slot {
                                  .len())
           })?;
       file.sync_data()
+          .await
           .map_err(|error: io::Error| {
-            segment_io_error(p!(RGqIpUoJ4J),
+            segment_io_error(p!(cMSMhbW8CJ),
                              error,
                              &path,
                              self.key
@@ -565,7 +587,9 @@ impl Slot {
   }
 }
 
+#[rustfmt::skip]
 fn segment_io_error(place_id: db7_err::PlaceId, error: io::Error, path: &Path, offset: u64, size: usize) -> io::Error {
+
   db7_err::with_parameters(db7_err::with_path(place_id, error, path),
                            [db7_err::ErrorParameter::Unsigned { name: "offset", value: offset },
                             db7_err::ErrorParameter::Unsigned { name: "size", value: size as u64 }])
@@ -584,7 +608,9 @@ pub struct Pin {
 
 impl Pin {
   /// Вызывает `read` с байтами сегмента под блокировкой чтения и возвращает результат вызова.
+  #[rustfmt::skip]
   pub async fn read<T>(&self, read: impl FnOnce(&[u8]) -> T) -> T {
+
     read(&self.slot
               .as_ref()
               .unwrap()
@@ -596,7 +622,9 @@ impl Pin {
 
   /// Помечает слот изменённым и вызывает `modify` с изменяемым буфером под блокировкой записи.
   /// Возвращает результат вызова. Запись на диск происходит при сбросе или вытеснении слота.
+  #[rustfmt::skip]
   pub async fn modify<T>(&self, modify: impl FnOnce(&mut [u8]) -> T) -> T {
+
     let mut data: async_lock::RwLockWriteGuard<'_, SlotData> = self.slot
                                                                    .as_ref()
                                                                    .unwrap()
@@ -609,18 +637,19 @@ impl Pin {
 
   /// Записывает и синхронизирует изменённый сегмент, затем освобождает закрепление.
   /// Возвращает ошибку ввода-вывода. В этом случае слот сохраняет признак изменений.
+  #[rustfmt::skip]
   pub async fn flush(self) -> io::Result<()> {
-    blocking::unblock(move || {
-      self.slot
-          .as_ref()
-          .unwrap()
-          .write_back(&self.cache)
+
+    db7_fs::complete_io("операция кэша сегментов", async move {
+      self.slot.as_ref().unwrap().write_back(&self.cache).await
     }).await
   }
 }
 
 impl Drop for Pin {
+  #[rustfmt::skip]
   fn drop(&mut self) {
+
     let mut index: MutexGuard<'_, Index> = self.cache
                                                .index();
     let slot: Arc<Slot> = self.slot

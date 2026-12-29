@@ -7,7 +7,6 @@ use db7_err::p;
 use std::io;
 
 use db7_common::{ByteOrder, crc32};
-use db7_fs::StorageFile;
 
 use crate::{WalMeta, WalOptions, WalRecordRef_DATA, aa_wal::invalid};
 
@@ -73,7 +72,9 @@ impl WalMetaPayload_DATA {
   }
 }
 
-pub(crate) fn store(file: &dyn StorageFile, meta: WalMeta) -> io::Result<()> {
+#[rustfmt::skip]
+pub(crate) async fn store(file: &dyn db7_fs::StorageFile, meta: WalMeta) -> io::Result<()> {
+
   let order: ByteOrder = meta.options
                              .byte_order;
   let payload: WalMetaPayload_DATA = WalMetaPayload_DATA { header: *b"DB7W\x01",
@@ -86,45 +87,48 @@ pub(crate) fn store(file: &dyn StorageFile, meta: WalMeta) -> io::Result<()> {
                                                            durable_end: meta.durable_end,
                                                            generation: meta.generation }.convert(order);
   let record: WalMetaRecord_DATA = WalMetaRecord_DATA { payload, checksum: order.convert_u32(crc32(bytemuck::bytes_of(&payload))) };
-  file.write_all_at(meta.generation % 2 * SLOT_STRIDE, bytemuck::bytes_of(&record))
+  file.write_all_at(meta.generation % 2 * SLOT_STRIDE, bytemuck::bytes_of(&record).to_vec()).await
       .map_err(|error: io::Error| {
-        db7_err::with_parameters(db7_err::with_place(p!(ponF2pCnUn), error),
+        db7_err::with_parameters(db7_err::with_place(p!(w513dKKbjl), error),
                                  [db7_err::ErrorParameter::Unsigned { name: "generation", value: meta.generation },
                                   db7_err::ErrorParameter::Unsigned { name: "offset", value: meta.generation % 2 * SLOT_STRIDE }])
       })?;
-  file.sync_all()
+  file.sync_all().await
       .map_err(|error: io::Error| {
-        db7_err::with_parameter(db7_err::with_place(p!(SvO29u4y41), error),
+        db7_err::with_parameter(db7_err::with_place(p!(sTz3pojp61), error),
                                 db7_err::ErrorParameter::Unsigned { name: "generation", value: meta.generation })
       })
 }
 
-pub(crate) fn load(file: &dyn StorageFile) -> io::Result<WalMeta> {
-  let first: Option<WalMeta> = read_slot(file, 0)?;
-  let second: Option<WalMeta> = read_slot(file, 1)?;
+#[rustfmt::skip]
+pub(crate) async fn load(file: &dyn db7_fs::StorageFile) -> io::Result<WalMeta> {
+
+  let first: Option<WalMeta> = read_slot(file, 0).await?;
+  let second: Option<WalMeta> = read_slot(file, 1).await?;
   [first, second].into_iter()
                  .flatten()
                  .max_by_key(|meta: &WalMeta| meta.generation)
                  .ok_or_else(|| {
-                   db7_err::with_parameter(invalid(p!(CuIZVYr6ET),
+                   db7_err::with_parameter(invalid(p!(lxyLJ7Jsg3),
                                                    db7_err::ErrorCode::NoValidWalMetadataCopy,
                                                    "no valid WAL metadata copy"),
                                            db7_err::ErrorParameter::Unsigned { name: "copies_checked", value: 2 })
                  })
 }
 
-fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<WalMeta>> {
-  let mut bytes: [u8; SLOT_BYTES] = [0; SLOT_BYTES];
-  match file.read_exact_at(slot * SLOT_STRIDE, &mut bytes)
+#[rustfmt::skip]
+async fn read_slot(file: &dyn db7_fs::StorageFile, slot: u64) -> io::Result<Option<WalMeta>> {
+
+  let bytes: Vec<u8> = match file.read_exact_at(slot * SLOT_STRIDE, vec![0; SLOT_BYTES]).await
             .map_err(|error: io::Error| {
-              db7_err::with_parameters(db7_err::with_place(p!(angfRbxxtH), error),
+              db7_err::with_parameters(db7_err::with_place(p!(ByhSPFJRiE), error),
                                        [db7_err::ErrorParameter::Unsigned { name: "slot", value: slot },
                                         db7_err::ErrorParameter::Unsigned { name: "offset", value: slot * SLOT_STRIDE }])
             }) {
-    Ok(()) => (),
+    Ok(bytes) => bytes,
     Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
     Err(error) => return Err(error),
-  }
+  };
   let record: WalMetaRecord_DATA = bytemuck::pod_read_unaligned(&bytes);
   let raw: WalMetaPayload_DATA = record.payload;
   if raw.header != *b"DB7W\x01" {
