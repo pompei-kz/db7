@@ -33,18 +33,21 @@ pub(crate) struct SetState {
 /// `prefix` — часть имени до номера, включая последнюю точку.
 /// Возвращает ошибку при пропуске номера, неверной записи числа или сбое чтения каталога.
 pub(crate) fn file_indices(file_system: &dyn FileSystem, directory: &Path, prefix: &str) -> io::Result<Vec<u64>> {
-  let mut files: Vec<u64> = Vec::new();
 
+  let mut files: Vec<u64> = Vec::new();
   let names: Vec<std::ffi::OsString> = file_system
     .read_dir_names(directory)
     .map_err(|error: io::Error| db7_err::with_path(p!(xsnUX5tAQf), error, directory))?;
+
   for name in names {
     let Some(suffix): Option<&str> = name.to_str().and_then(|name: &str| name.strip_prefix(prefix)) else {
       continue;
     };
+
     if suffix.is_empty() || !suffix.bytes().all(|byte: u8| byte.is_ascii_digit()) {
       continue;
     }
+
     let index: u64 = suffix.parse::<u64>().map_err(|error: std::num::ParseIntError| {
       db7_err::with_parameter(
         db7_err::reclassify(
@@ -57,6 +60,7 @@ pub(crate) fn file_indices(file_system: &dyn FileSystem, directory: &Path, prefi
         db7_err::ErrorParameter::Path { name: "path", value: directory.join(&name) },
       )
     })?;
+
     if suffix != index.to_string() {
       return Err(db7_err::with_parameter(
         invalid(
@@ -67,9 +71,12 @@ pub(crate) fn file_indices(file_system: &dyn FileSystem, directory: &Path, prefi
         db7_err::ErrorParameter::Path { name: "path", value: directory.join(&name) },
       ));
     }
+
     files.push(index);
   }
+
   files.sort_unstable();
+
   if let Some((expected, actual)) = files
     .iter()
     .copied()

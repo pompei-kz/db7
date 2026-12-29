@@ -128,11 +128,7 @@ impl TransactionStore {
             }
           }
         }
-        let mode: FileMode = if create.is_some() {
-          FileMode::CreateNew
-        } else {
-          FileMode::ReadWrite
-        };
+        let mode: FileMode = if create.is_some() { FileMode::CreateNew } else { FileMode::ReadWrite };
         let lease: Box<dyn StorageFile> = fs
           .open(&path, mode)
           .map_err(|error: io::Error| db7_err::with_path(p!(yDCjF1JWTp), error, &path))?;
