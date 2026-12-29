@@ -1,12 +1,14 @@
-**Статус** — к исполнению не приступали
+**Статус** — исполнены этапы 1, 2 и 3
 
 # Асинхронная файловая система DB7
 
 Основание: [01-prompt-async-files.txt](01-prompt-async-files.txt), [02-prompt-migration-plan.txt](02-prompt-migration-plan.txt). Требуется перевести весь существующий код DB7 на асинхронную работу с файлами: определить асинхронные типажи, реализовать работу через ОС отдельно для каждой платформы и сохранить реализацию в памяти для тестов.
 
+Этапы 1–3 реализованы. Проверки этапа 4 выполнены на Linux, включая реальный `io_uring`; workspace и тесты также проверены кросс-сборкой для Windows и macOS, но выполнение на этих системах пока недоступно. Результаты, ограничения и измерения приведены в [04-DEVIATIONS-async-file-system.md](04-DEVIATIONS-async-file-system.md).
+
 ## Исходное состояние
 
-В `db7-fs/src/aa_storage.rs` типажи `FileSystem` и `StorageFile` синхронные, а `OsFileSystem` использует обычные файловые вызовы и общий указатель позиции под `Mutex`. `MemoryFileSystem` эмулирует файловую систему для тестов. Вызовы файловой системы есть в `db7-database`, `db7-segment-cache-mirror`, `db7-storage`, `db7-wal`, `db7-tr`, их тестах и вспомогательном коде. Часть асинхронного кода переносит группы синхронных операций в `blocking::unblock`; часть API, включая открытие базы и работу с метаданными, пока синхронная.
+До миграции типажи `FileSystem` и `StorageFile` были синхронными, а `OsFileSystem` использовал обычные файловые вызовы и общий указатель позиции под `Mutex`. `MemoryFileSystem` эмулирует файловую систему для тестов. Вызовы файловой системы есть в `db7-database`, `db7-segment-cache-mirror`, `db7-storage`, `db7-wal`, `db7-tr`, их тестах и вспомогательном коде. Часть асинхронного кода переносит группы синхронных операций в `blocking::unblock`; часть API, включая открытие базы и работу с метаданными, пока синхронная.
 
 ## 1. Контракт асинхронного файлового ввода-вывода
 
@@ -21,7 +23,7 @@ use std::{
   pin::Pin,
 };
 
-type FileFuture<'a, T> = Pin<Box<dyn Future<Output = io::Result<T>> + Send + 'a>>;
+pub type FileFuture<'a, T> = Pin<Box<dyn Future<Output = io::Result<T>> + Send + 'a>>;
 
 pub trait FileSystem: Send + Sync {
   fn canonicalize_directory<'a>(&'a self, path: &'a Path) -> FileFuture<'a, PathBuf>;
