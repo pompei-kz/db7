@@ -20,6 +20,8 @@ In nonempty structs, traits, and enums, leave one blank line after the opening b
 
 Give every local `let` binding an explicit type. For destructuring, annotate the type of the whole pattern. Bindings in `for`, `match`, `if let`, and `while let` take their types from the expression because Rust does not allow type annotations on those patterns.
 
+В цикле `for` выносите выражение после `in` в локальную переменную перед циклом, если выражение занимает несколько строк или содержит более трёх вызовов функций. Выражение можно оставлять после `in`, если оно помещается в одну строку и содержит не более трёх вызовов функций.
+
 Give every closure parameter an explicit type, including ignored parameters. For a destructured parameter, annotate the type of the whole pattern, as in `|(index, item): (usize, &Item)|`.
 
 Put all tests in separate files named `<tested_file_stem>_aatst.rs`. For example, tests for `segment.rs` go in `segment_aatst.rs`. Keep unit test files beside the code they cover and declare their modules with `#[cfg(test)]` and `#[path = "segment_aatst.rs"]` using the actual filename. Place integration test files in the package's `tests/` directory. Add a regression test when fixing behavior the suite does not cover.
