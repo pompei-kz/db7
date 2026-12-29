@@ -21,6 +21,7 @@ fn p__creates_ids_without_quotes() {
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 fn new__validates_format() {
+  //
   let valid: &str = "Ab123456Zx";
   let short: &str = "short";
   let non_ascii: &str = "Аб12345678";

@@ -7,10 +7,10 @@ use super::*;
 /// Проверяет запись обоих ID и флагов в обоих порядках байтов и чтение из смещённого среза.
 #[test]
 fn converts_header_in_both_byte_orders() -> io::Result<()> {
+  //
   let mut header: RowVersionHeader_DATA = RowVersionHeader_DATA::new(TransactionShortId::new(0x0102_0304).unwrap());
   header.invalidated_by_transaction_id = TransactionShortId::new(0x1112_1314);
-  header.flags
-        .set_created_by_transaction_id_frozen(true);
+  header.flags.set_created_by_transaction_id_frozen(true);
   let mut little: [u8; 10] = [0; 10];
   let mut big: [u8; 10] = [0; 10];
 
@@ -36,6 +36,7 @@ fn converts_header_in_both_byte_orders() -> io::Result<()> {
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 fn decode__accepts_one_and_rejects_invalid_header() -> io::Result<()> {
+  //
   let valid: [u8; 9] = [1, 0, 0, 0, 1, 0, 0, 0, 0];
   let no_invalidator: [u8; 9] = [1, 0, 0, 0, 0, 0, 0, 0, 0];
   let absent: [u8; 9] = [0; 9];

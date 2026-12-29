@@ -11,6 +11,7 @@ use super::*;
 /// Проверяет начальные значения, сохранение префиксов UTF-8 и фиксированную раскладку.
 #[test]
 fn stores_default_and_custom_prefixes() -> io::Result<()> {
+  //
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   let custom: DatabaseFilePrefixes = DatabaseFilePrefixes { transaction_prefix: "сделки".into(), wal_prefix: "журнал".into() };
 
@@ -19,8 +20,7 @@ fn stores_default_and_custom_prefixes() -> io::Result<()> {
   let defaults: Database = Database::new(fs.directory(), &fs)?;
   Database::create(fs.directory(), custom.clone(), &fs)?;
   let reopened: Database = Database::open(fs.directory(), &fs)?;
-  let bytes: Vec<u8> = fs.read(fs.directory()
-                                 .join("db.meta"))?;
+  let bytes: Vec<u8> = fs.read(fs.directory().join("db.meta"))?;
   //
   //
 
@@ -38,8 +38,10 @@ fn stores_default_and_custom_prefixes() -> io::Result<()> {
 /// Проверяет лимит в 15 байт, запрет разделителей и совпадающих префиксов.
 #[test]
 fn rejects_oversize_and_colliding_prefixes() {
+  //
   let fs: MemoryFileSystem = MemoryFileSystem::default();
-  let collision: DatabaseFilePrefixes = DatabaseFilePrefixes { transaction_prefix: "журнал".into(), wal_prefix: "ЖУРНАЛ".into() };
+  let collision: DatabaseFilePrefixes =
+    DatabaseFilePrefixes { transaction_prefix: "журнал".into(), wal_prefix: "ЖУРНАЛ".into() };
 
   //
   //
@@ -57,31 +59,31 @@ fn rejects_oversize_and_colliding_prefixes() {
   assert_eq!(detail.code(), db7_err::ErrorCode::MetadataPrefixExceeds15Utf8Bytes);
   assert!(matches!(&detail.parameters()[0], db7_err::ErrorParameter::Text { name: "prefix", value } if value == "аааааааа"));
   let separator: io::Error = separator.unwrap_err();
-  assert_eq!(db7_err::find_db_error(&separator).unwrap()
-                                               .code(),
-             db7_err::ErrorCode::InvalidDatabaseFilePrefix);
-  let conflicting: io::Error = conflicting.err()
-                                          .unwrap();
-  assert_eq!(db7_err::find_db_error(&conflicting).unwrap()
-                                                 .code(),
-             db7_err::ErrorCode::DatabaseFilePrefixesCollide);
+  assert_eq!(
+    db7_err::find_db_error(&separator).unwrap().code(),
+    db7_err::ErrorCode::InvalidDatabaseFilePrefix
+  );
+  let conflicting: io::Error = conflicting.err().unwrap();
+  assert_eq!(
+    db7_err::find_db_error(&conflicting).unwrap().code(),
+    db7_err::ErrorCode::DatabaseFilePrefixesCollide
+  );
 }
 
 /// Проверяет, что поле без завершающего нуля считается повреждённым.
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 fn open__rejects_prefix_without_terminator() -> io::Result<()> {
+  //
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   Database::create(fs.directory(), DatabaseFilePrefixes::default(), &fs)?;
-  let path: std::path::PathBuf = fs.directory()
-                                   .join("db.meta");
+  let path: std::path::PathBuf = fs.directory().join("db.meta");
   let file: Box<dyn StorageFile> = fs.open(&path, FileMode::Write)?;
   file.write_all_at(5, b"abcdefghijklmnop")?;
 
   //
   //
-  let error: Option<io::Error> = Database::open(fs.directory(), &fs).err()
-                                                                    .map(io::Error::from);
+  let error: Option<io::Error> = Database::open(fs.directory(), &fs).err().map(io::Error::from);
   //
   //
 
@@ -89,8 +91,11 @@ fn open__rejects_prefix_without_terminator() -> io::Result<()> {
   assert_eq!(error.kind(), io::ErrorKind::InvalidData);
   let detail: &db7_err::DbError = db7_err::find_db_error(&error).unwrap();
   assert_eq!(detail.code(), db7_err::ErrorCode::InvalidDatabaseMetadata);
-  assert!(detail.parameters()
-                .contains(&db7_err::ErrorParameter::Path { name: "path", value: path }));
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Path { name: "path", value: path })
+  );
   Ok(())
 }
 
@@ -98,26 +103,31 @@ fn open__rejects_prefix_without_terminator() -> io::Result<()> {
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 fn open__reports_invalid_stored_prefix_and_path() -> io::Result<()> {
+  //
   let fs: MemoryFileSystem = MemoryFileSystem::default();
   Database::create(fs.directory(), DatabaseFilePrefixes::default(), &fs)?;
-  let path: std::path::PathBuf = fs.directory()
-                                   .join("db.meta");
+  let path: std::path::PathBuf = fs.directory().join("db.meta");
   let file: Box<dyn StorageFile> = fs.open(&path, FileMode::Write)?;
   file.write_all_at(5, b"bad/name")?;
 
   //
   //
-  let error: crate::DatabaseOpenError = Database::open(fs.directory(), &fs).err()
-                                                                           .unwrap();
+  let error: crate::DatabaseOpenError = Database::open(fs.directory(), &fs).err().unwrap();
   //
   //
 
   let detail: &db7_err::DbError = db7_err::find_db_error(&error).unwrap();
   assert_eq!(detail.code(), db7_err::ErrorCode::InvalidDatabaseMetadata);
-  assert!(detail.parameters()
-                .contains(&db7_err::ErrorParameter::Path { name: "path", value: path }));
-  assert!(detail.parameters()
-                .contains(&db7_err::ErrorParameter::Text { name: "prefix", value: "bad/name".into() }));
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Path { name: "path", value: path })
+  );
+  assert!(
+    detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Text { name: "prefix", value: "bad/name".into() })
+  );
   assert!(std::error::Error::source(detail).is_some());
   Ok(())
 }

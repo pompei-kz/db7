@@ -16,9 +16,9 @@ use support::key;
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn get__shares_slot_and_waits_for_budget() -> io::Result<()> {
+  //
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let path: PathBuf = fs.directory()
-                        .join("segments");
+  let path: PathBuf = fs.directory().join("segments");
   fs.write(&path, [1, 2, 3, 4, 5, 6, 7, 8])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
 
@@ -33,20 +33,14 @@ async fn get__shares_slot_and_waits_for_budget() -> io::Result<()> {
   let (one, two): (io::Result<Pin>, io::Result<Pin>) = tokio::join!(cache.get(&first, 4, &owner), cache.get(&first, 4, &owner));
   let one: Pin = one?;
   let two: Pin = two?;
-  let shared_slot: bool = Arc::ptr_eq(one.slot
-                                         .as_ref()
-                                         .unwrap(),
-                                      two.slot
-                                         .as_ref()
-                                         .unwrap());
+  let shared_slot: bool = Arc::ptr_eq(one.slot.as_ref().unwrap(), two.slot.as_ref().unwrap());
   let pinned_bytes: usize = cache.bytes_in_use();
-  let waiting: bool = timeout(Duration::from_millis(20), cache.get(&second, 4, &owner)).await
-                                                                                       .is_err();
+  let waiting: bool = timeout(Duration::from_millis(20), cache.get(&second, 4, &owner)).await.is_err();
   drop((one, two));
-  let pin: Pin = timeout(Duration::from_secs(2), cache.get(&second, 4, &owner)).await
-                                                                               .map_err(io::Error::other)??;
-  let loaded: Vec<u8> = pin.read(|bytes: &[u8]| bytes.to_vec())
-                           .await;
+  let pin: Pin = timeout(Duration::from_secs(2), cache.get(&second, 4, &owner))
+    .await
+    .map_err(io::Error::other)??;
+  let loaded: Vec<u8> = pin.read(|bytes: &[u8]| bytes.to_vec()).await;
   //
   //
 
@@ -63,9 +57,9 @@ async fn get__shares_slot_and_waits_for_budget() -> io::Result<()> {
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn get__evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io::Result<()> {
+  //
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let path: PathBuf = fs.directory()
-                        .join("segments");
+  let path: PathBuf = fs.directory().join("segments");
   fs.write(&path, [0; 12])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
 
@@ -77,27 +71,22 @@ async fn get__evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io
   let third: SegmentKey = key(8);
 
   for _ in 0..4 {
-    drop(cache.get(&first, 4, &owner)
-              .await?);
+    drop(cache.get(&first, 4, &owner).await?);
   }
-  cache.get(&second, 4, &owner)
-       .await?
-       .modify(|bytes: &mut [u8]| bytes.copy_from_slice(&[7; 4]))
-       .await;
+  cache
+    .get(&second, 4, &owner)
+    .await?
+    .modify(|bytes: &mut [u8]| bytes.copy_from_slice(&[7; 4]))
+    .await;
 
   //
   //
-  drop(cache.get(&third, 4, &owner)
-            .await?);
+  drop(cache.get(&third, 4, &owner).await?);
   //
   //
 
-  assert!(cache.index()
-               .entries
-               .contains_key(&first));
-  assert!(!cache.index()
-                .entries
-                .contains_key(&second));
+  assert!(cache.index().entries.contains_key(&first));
+  assert!(!cache.index().entries.contains_key(&second));
 
   assert_eq!(fs.read(path)?, [0, 0, 0, 0, 7, 7, 7, 7, 0, 0, 0, 0]);
   Ok(())
@@ -107,9 +96,9 @@ async fn get__evicts_less_used_slot_and_writes_dirty_bytes_at_its_offset() -> io
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn get__keeps_dirty_slots_and_releases_failed_read_reservations() -> io::Result<()> {
+  //
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let path: PathBuf = fs.directory()
-                        .join("segments");
+  let path: PathBuf = fs.directory().join("segments");
   fs.write(&path, [0; 8])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
 
@@ -120,36 +109,20 @@ async fn get__keeps_dirty_slots_and_releases_failed_read_reservations() -> io::R
   let second: SegmentKey = key(4);
   let beyond_end: SegmentKey = key(8);
 
-  let moved: PathBuf = fs.directory()
-                         .join("moved");
+  let moved: PathBuf = fs.directory().join("moved");
 
   //
   //
-  let failed_read: Option<io::Error> = cache.get(&beyond_end, 4, &owner)
-                                            .await
-                                            .err();
+  let failed_read: Option<io::Error> = cache.get(&beyond_end, 4, &owner).await.err();
   let bytes_after_failed_read: usize = cache.bytes_in_use();
-  cache.get(&first, 4, &owner)
-       .await?
-       .modify(|bytes: &mut [u8]| bytes.fill(9))
-       .await;
+  cache.get(&first, 4, &owner).await?.modify(|bytes: &mut [u8]| bytes.fill(9)).await;
   fs.rename(&path, &moved)?;
-  let failed_eviction: Option<io::Error> = cache.get(&second, 4, &owner)
-                                                .await
-                                                .err();
-  let pin: Pin = cache.get(&first, 4, &owner)
-                      .await?;
-  let still_dirty: bool = pin.slot
-                             .as_ref()
-                             .unwrap()
-                             .data
-                             .read()
-                             .await
-                             .dirty;
+  let failed_eviction: Option<io::Error> = cache.get(&second, 4, &owner).await.err();
+  let pin: Pin = cache.get(&first, 4, &owner).await?;
+  let still_dirty: bool = pin.slot.as_ref().unwrap().data.read().await.dirty;
   drop(pin);
   fs.rename(moved, &path)?;
-  drop(cache.get(&second, 4, &owner)
-            .await?);
+  drop(cache.get(&second, 4, &owner).await?);
   //
   //
 
@@ -166,9 +139,9 @@ async fn get__keeps_dirty_slots_and_releases_failed_read_reservations() -> io::R
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn request__releases_reservations_and_restores_candidates_when_cancelled() -> io::Result<()> {
+  //
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let path: PathBuf = fs.directory()
-                        .join("segments");
+  let path: PathBuf = fs.directory().join("segments");
   fs.write(&path, [0; 8])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
 
@@ -184,26 +157,18 @@ async fn request__releases_reservations_and_restores_candidates_when_cancelled()
   let was_loading: bool = matches!(&cancelled_load, Request::Load(_));
   drop(cancelled_load);
   let reserved_after_cancel: usize = cache.bytes_in_use();
-  let pin: Pin = cache.get(&first, 4, &owner)
-                      .await?;
-  pin.modify(|bytes: &mut [u8]| bytes.fill(3))
-     .await;
+  let pin: Pin = cache.get(&first, 4, &owner).await?;
+  pin.modify(|bytes: &mut [u8]| bytes.fill(3)).await;
   drop(pin);
   let cancelled_eviction: Request = cache.request(&second, 4);
   let was_evicting: bool = matches!(&cancelled_eviction, Request::Evict(_));
   drop(cancelled_eviction);
-  let pin: Pin = cache.get(&first, 4, &owner)
-                      .await?;
-  let still_dirty: bool = pin.slot
-                             .as_ref()
-                             .unwrap()
-                             .data
-                             .read()
-                             .await
-                             .dirty;
+  let pin: Pin = cache.get(&first, 4, &owner).await?;
+  let still_dirty: bool = pin.slot.as_ref().unwrap().data.read().await.dirty;
   drop(pin);
-  let loaded: io::Result<Pin> = timeout(Duration::from_secs(2), cache.get(&second, 4, &owner)).await
-                                                                                              .map_err(io::Error::other)?;
+  let loaded: io::Result<Pin> = timeout(Duration::from_secs(2), cache.get(&second, 4, &owner))
+    .await
+    .map_err(io::Error::other)?;
   //
   //
 
@@ -220,12 +185,12 @@ async fn request__releases_reservations_and_restores_candidates_when_cancelled()
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn get__evicts_oldest_slot_when_access_counts_match() -> io::Result<()> {
+  //
   // Создаём отдельную файловую систему в памяти с каталогом для тестового файла.
   let fs: Arc<MemoryFileSystem> = Arc::default();
 
   // Собираем путь к файлу сегментов внутри временного каталога.
-  let path: PathBuf = fs.directory()
-                        .join("segments");
+  let path: PathBuf = fs.directory().join("segments");
 
   // Записываем 12 нулевых байтов, по 4 байта на каждый из трёх сегментов.
   fs.write(&path, [0; 12])?;
@@ -248,11 +213,9 @@ async fn get__evicts_oldest_slot_when_access_counts_match() -> io::Result<()> {
   let incoming: SegmentKey = key(8);
 
   // Загружаем первый сегмент и сохраняем дескриптор закреплённого слота.
-  let older_pin: Pin = cache.get(&older, 4, &owner)
-                            .await?;
+  let older_pin: Pin = cache.get(&older, 4, &owner).await?;
   // Загружаем второй сегмент. К каждому из двух сегментов теперь обратились по одному разу.
-  let newer_pin: Pin = cache.get(&newer, 4, &owner)
-                            .await?;
+  let newer_pin: Pin = cache.get(&newer, 4, &owner).await?;
 
   // Освобождаем дескриптор, чтобы второй слот можно было вытеснить.
   drop(newer_pin);
@@ -262,21 +225,16 @@ async fn get__evicts_oldest_slot_when_access_counts_match() -> io::Result<()> {
   //
   //
   // Загружаем третий сегмент, вынуждая зеркало вытеснить один из двух слотов.
-  let incoming_pin: Pin = cache.get(&incoming, 4, &owner)
-                               .await?;
+  let incoming_pin: Pin = cache.get(&incoming, 4, &owner).await?;
   drop(incoming_pin); // Освобождаем дескриптор загруженного сегмента.
   //
   //
 
   // Проверяем, что из индекса исчез сегмент, загруженный первым.
-  assert!(!cache.index()
-                .entries
-                .contains_key(&older));
+  assert!(!cache.index().entries.contains_key(&older));
 
   // Проверяем, что сегмент, загруженный вторым, остался в индексе.
-  assert!(cache.index()
-               .entries
-               .contains_key(&newer));
+  assert!(cache.index().entries.contains_key(&newer));
 
   // Завершаем тест успешно, если операции ввода-вывода и проверки прошли.
   Ok(())
@@ -286,9 +244,9 @@ async fn get__evicts_oldest_slot_when_access_counts_match() -> io::Result<()> {
 #[tokio::test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 async fn get__rejects_path_outside_database_root() -> io::Result<()> {
+  //
   let fs: Arc<MemoryFileSystem> = Arc::default();
-  let path: PathBuf = fs.directory()
-                        .join("segments");
+  let path: PathBuf = fs.directory().join("segments");
   fs.write(&path, [0; 4])?;
   let owner: Arc<dyn StorageFile> = Arc::from(fs.open(&path, FileMode::Read)?);
 
@@ -299,9 +257,7 @@ async fn get__rejects_path_outside_database_root() -> io::Result<()> {
 
   //
   //
-  let error: Option<io::Error> = cache.get(&outside, 4, &owner)
-                                      .await
-                                      .err();
+  let error: Option<io::Error> = cache.get(&outside, 4, &owner).await.err();
   //
   //
 

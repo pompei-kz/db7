@@ -14,6 +14,7 @@ impl PlaceId {
   /// Проверяет и сохраняет идентификатор, заранее сгенерированный для места в коде.
   /// Для идентификаторов в коде используйте макрос [`crate::p`], чтобы тест workspace проверял их уникальность.
   pub const fn new(value: &'static str) -> Self {
+    //
     let bytes: &[u8] = value.as_bytes();
     assert!(bytes.len() == 10, "PlaceId must contain exactly 10 characters");
     let mut index: usize = 0;
@@ -40,6 +41,7 @@ macro_rules! p {
 
 impl fmt::Display for PlaceId {
   fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    //
     formatter.write_str(self.0)
   }
 }

@@ -401,6 +401,7 @@ pub enum ErrorCode {
 impl ErrorCode {
   /// Возвращает постоянный числовой код категории.
   pub const fn number(self) -> u32 {
+    //
     self as u32
   }
 }

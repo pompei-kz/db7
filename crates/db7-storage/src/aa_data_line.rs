@@ -16,17 +16,20 @@ pub struct DataLineId(
 impl DataLineId {
   /// Создаёт идентификатор из его числового значения.
   pub const fn new(value: u32) -> Self {
+    //
     Self(value)
   }
 
   /// Возвращает числовое значение идентификатора.
   pub const fn get(self) -> u32 {
+    //
     self.0
   }
 }
 
 impl std::fmt::Display for DataLineId {
   fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    //
     std::fmt::Display::fmt(&self.0, formatter)
   }
 }
@@ -67,6 +70,7 @@ pub struct LineOptions {
 impl Default for LineOptions {
   /// Задаёт сегменты по 8 КиБ и до 131 072 сегментов на файл (1 ГиБ).
   fn default() -> Self {
+    //
     Self { segment_size_bytes: 8192, segment_count_on_file: 131_072 }
   }
 }

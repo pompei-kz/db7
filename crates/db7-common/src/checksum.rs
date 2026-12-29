@@ -4,6 +4,7 @@
 
 /// Вычисляет CRC-32 для переданной последовательности байтов.
 pub fn crc32(bytes: &[u8]) -> u32 {
+  //
   let mut crc: u32 = u32::MAX;
   for &byte in bytes {
     crc ^= u32::from(byte);

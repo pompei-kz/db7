@@ -13,6 +13,7 @@ use db7_fs::{FileMode, FileSystem, MemoryFileSystem, StorageFile};
 use crate::WalOptions;
 
 pub(super) fn options(order: ByteOrder) -> WalOptions {
+  //
   WalOptions { byte_order: order, segment_size_bytes: 16, segment_count_on_file: 1 }
 }
 
@@ -30,27 +31,25 @@ pub(super) struct FailingDirectorySync {
 
 impl FileSystem for FailingDirectorySync {
   fn canonicalize_directory(&self, path: &Path) -> io::Result<PathBuf> {
-    self.inner
-        .canonicalize_directory(path)
+    //
+    self.inner.canonicalize_directory(path)
   }
 
   fn read_dir_names(&self, directory: &Path) -> io::Result<Vec<std::ffi::OsString>> {
-    self.inner
-        .read_dir_names(directory)
+    //
+    self.inner.read_dir_names(directory)
   }
 
   fn open(&self, path: &Path, mode: FileMode) -> io::Result<Box<dyn StorageFile>> {
-    self.inner
-        .open(path, mode)
+    //
+    self.inner.open(path, mode)
   }
 
   fn sync_directory(&self, directory: &Path) -> io::Result<()> {
-    if self.fail_next
-           .swap(false, std::sync::atomic::Ordering::SeqCst)
-    {
+    //
+    if self.fail_next.swap(false, std::sync::atomic::Ordering::SeqCst) {
       return Err(io::Error::other("simulated directory sync failure"));
     }
-    self.inner
-        .sync_directory(directory)
+    self.inner.sync_directory(directory)
   }
 }

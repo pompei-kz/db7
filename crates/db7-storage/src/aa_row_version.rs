@@ -68,25 +68,29 @@ pub struct RowVersionHeader_DATA {
 impl RowVersionHeader_DATA {
   /// Создаёт заголовок новой версии.
   pub fn new(creator: TransactionShortId) -> Self {
+    //
     Self { created_by_transaction_id: creator, invalidated_by_transaction_id: None, flags: RowVersion_FLAGS::new() }
   }
 
   fn convert_byte_order(self, order: ByteOrder) -> Self {
+    //
     let Self { created_by_transaction_id, invalidated_by_transaction_id, flags }: Self = self;
-    Self { created_by_transaction_id: Self::convert_id(created_by_transaction_id, order),
-           invalidated_by_transaction_id: invalidated_by_transaction_id.map(|id: TransactionShortId| Self::convert_id(id, order)),
-           flags }
+    Self {
+      created_by_transaction_id: Self::convert_id(created_by_transaction_id, order),
+      invalidated_by_transaction_id: invalidated_by_transaction_id.map(|id: TransactionShortId| Self::convert_id(id, order)),
+      flags,
+    }
   }
 
   fn convert_id(id: TransactionShortId, order: ByteOrder) -> TransactionShortId {
+    //
     TransactionShortId::new(order.convert_u32(id.get())).expect("byte order preserves a nonzero ID")
   }
 
   pub(crate) fn decode(bytes: &[u8], order: ByteOrder) -> io::Result<Self> {
-    let encoded: Self = bytemuck::checked::try_pod_read_unaligned(
-                                                                  bytes.get(..RowVersionHeader_SIZE_BYTES)
-                                                                       .ok_or_else(|| {
-                                                                         db7_err::with_parameters(
+    //
+    let encoded: Self = bytemuck::checked::try_pod_read_unaligned(bytes.get(..RowVersionHeader_SIZE_BYTES).ok_or_else(|| {
+      db7_err::with_parameters(
         invalid(
           p!(LFL5ae4LgP),
           db7_err::ErrorCode::IncompleteRowVersionHeader,
@@ -97,39 +101,42 @@ impl RowVersionHeader_DATA {
           db7_err::ErrorParameter::Unsigned { name: "expected_size", value: RowVersionHeader_SIZE_BYTES as u64 },
         ],
       )
-                                                                       })?,
-    ).map_err(|error: bytemuck::checked::CheckedCastError| {
-                          db7_err::with_parameter(db7_err::reclassify(p!(TYSifsM2Sa),
-                                                                      db7_err::ErrorCode::InvalidRowVersionHeader,
-                                                                      io::ErrorKind::InvalidData,
-                                                                      "invalid row version header",
-                                                                      io::Error::new(io::ErrorKind::InvalidData, error.to_string())),
-                                                  db7_err::ErrorParameter::Unsigned { name: "header_size",
-                                                                                      value: RowVersionHeader_SIZE_BYTES as u64 })
-                        })?;
+    })?)
+    .map_err(|error: bytemuck::checked::CheckedCastError| {
+      db7_err::with_parameter(
+        db7_err::reclassify(
+          p!(TYSifsM2Sa),
+          db7_err::ErrorCode::InvalidRowVersionHeader,
+          io::ErrorKind::InvalidData,
+          "invalid row version header",
+          io::Error::new(io::ErrorKind::InvalidData, error.to_string()),
+        ),
+        db7_err::ErrorParameter::Unsigned { name: "header_size", value: RowVersionHeader_SIZE_BYTES as u64 },
+      )
+    })?;
     let header: Self = encoded.convert_byte_order(order);
-    if header.flags
-             .reserved()
-       != 0
-    {
-      return Err(db7_err::with_parameter(invalid(p!(NLPwtat9W4),
-                                                 db7_err::ErrorCode::InvalidRowVersionHeader,
-                                                 "invalid row version header"),
-                                         db7_err::ErrorParameter::Unsigned { name: "reserved_flags",
-                                                                             value: header.flags
-                                                                                          .reserved()
-                                                                                          .into() }));
+    if header.flags.reserved() != 0 {
+      return Err(db7_err::with_parameter(
+        invalid(
+          p!(NLPwtat9W4),
+          db7_err::ErrorCode::InvalidRowVersionHeader,
+          "invalid row version header",
+        ),
+        db7_err::ErrorParameter::Unsigned { name: "reserved_flags", value: header.flags.reserved().into() },
+      ));
     }
     Ok(header)
   }
 
   pub(crate) fn write(self, bytes: &mut [u8], order: ByteOrder) {
+    //
     let encoded: Self = self.convert_byte_order(order);
     bytes[..RowVersionHeader_SIZE_BYTES].copy_from_slice(bytemuck::bytes_of(&encoded));
   }
 }
 
 fn invalid(place_id: db7_err::PlaceId, code: db7_err::ErrorCode, message: &'static str) -> io::Error {
+  //
   db7_err::new(place_id, code, io::ErrorKind::InvalidData, message)
 }
 

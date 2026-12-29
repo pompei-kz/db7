@@ -9,15 +9,17 @@ use super::*;
 /// Проверяет порядок байтов обоих форматов и выбор предыдущего поколения после повреждения новой копии.
 #[test]
 fn stores_both_byte_orders_and_recovers_old_metadata() -> io::Result<()> {
+  //
   for order in [ByteOrder::LittleEndian, ByteOrder::BigEndian] {
     let fs: MemoryFileSystem = MemoryFileSystem::default();
-    let path: std::path::PathBuf = fs.directory()
-                                     .join("WL.meta");
+    let path: std::path::PathBuf = fs.directory().join("WL.meta");
     let file: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateNew)?;
-    let first: WalMeta = WalMeta { options: WalOptions { byte_order: order, ..WalOptions::default() },
-                                   redo: WalRecordRef_DATA::default(),
-                                   durable_end: WalRecordRef_DATA { segment_index: 0, offset_in_segment: 12 },
-                                   generation: 0 };
+    let first: WalMeta = WalMeta {
+      options: WalOptions { byte_order: order, ..WalOptions::default() },
+      redo: WalRecordRef_DATA::default(),
+      durable_end: WalRecordRef_DATA { segment_index: 0, offset_in_segment: 12 },
+      generation: 0,
+    };
     let second: WalMeta = WalMeta { redo: first.durable_end, generation: 1, ..first };
 
     //
@@ -47,14 +49,16 @@ fn stores_both_byte_orders_and_recovers_old_metadata() -> io::Result<()> {
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 fn load__rejects_invalid_version_byte_order_and_position() -> io::Result<()> {
+  //
   let fs: MemoryFileSystem = MemoryFileSystem::default();
-  let path: std::path::PathBuf = fs.directory()
-                                   .join("WL.meta");
+  let path: std::path::PathBuf = fs.directory().join("WL.meta");
   let file: Box<dyn StorageFile> = fs.open(&path, FileMode::CreateNew)?;
-  let meta: WalMeta = WalMeta { options: WalOptions { byte_order: ByteOrder::LittleEndian, ..WalOptions::default() },
-                                redo: WalRecordRef_DATA::default(),
-                                durable_end: WalRecordRef_DATA::default(),
-                                generation: 0 };
+  let meta: WalMeta = WalMeta {
+    options: WalOptions { byte_order: ByteOrder::LittleEndian, ..WalOptions::default() },
+    redo: WalRecordRef_DATA::default(),
+    durable_end: WalRecordRef_DATA::default(),
+    generation: 0,
+  };
   store(file.as_ref(), meta)?;
   let baseline: Vec<u8> = fs.read(&path)?;
 
@@ -67,8 +71,7 @@ fn load__rejects_invalid_version_byte_order_and_position() -> io::Result<()> {
     let checksum: u32 = crc32(&bytes[..DATA_BYTES]);
     bytes[DATA_BYTES..].copy_from_slice(&checksum.to_le_bytes());
     file.write_all_at(0, &bytes)?;
-    errors.push(load(file.as_ref()).unwrap_err()
-                                   .kind());
+    errors.push(load(file.as_ref()).unwrap_err().kind());
   }
   //
   //

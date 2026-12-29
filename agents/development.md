@@ -18,7 +18,7 @@ Use the indentation configured in `rustfmt.toml`, `snake_case` for modules and f
 
 In nonempty structs, traits, and enums, leave one blank line after the opening brace or parenthesis and between adjacent fields, items, or variants. Keep documentation comments and attributes attached to their declaration. Apply `#[rustfmt::skip]` to preserve the opening blank line. Write tuple structs with fields on separate lines.
 
-В непустых функциях оставляйте пустую строку сразу после открывающей фигурной скобки и разделяйте логические блоки пустыми строками. Применяйте это правило к новым и изменяемым функциям; существующий код специально ради него не переформатируйте. Чтобы сохранить начальную пустую строку при запуске `rustfmt`, используйте для функции `#[rustfmt::skip]`.
+В непустых функциях первой строкой после открывающей фигурной скобки ставьте `//` без текста: она обозначает визуальную пустую строку и сохраняется при запуске `rustfmt`. Разделяйте логические блоки пустыми строками.
 
 Give every local `let` binding an explicit type. For destructuring, annotate the type of the whole pattern. Bindings in `for`, `match`, `if let`, and `while let` take their types from the expression because Rust does not allow type annotations on those patterns.
 

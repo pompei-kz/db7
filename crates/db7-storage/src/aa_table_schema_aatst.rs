@@ -8,6 +8,7 @@ use super::*;
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 fn encode__writes_schema_header_and_int_descriptors() -> io::Result<()> {
+  //
   let schema: TableSchema<'_> = TableSchema::new(&[ColumnType::Int32; 2]);
 
   //
@@ -26,6 +27,7 @@ fn encode__writes_schema_header_and_int_descriptors() -> io::Result<()> {
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 fn encode_tuple_body__writes_null_bitmap_and_values_in_line_byte_order() -> io::Result<()> {
+  //
   let schema: TableSchema<'_> = TableSchema::new(&[ColumnType::Int32; 2]);
   let values: [ColumnValue; 2] = [ColumnValue::Null, ColumnValue::Int32(-2)];
 
@@ -40,9 +42,7 @@ fn encode_tuple_body__writes_null_bitmap_and_values_in_line_byte_order() -> io::
   assert_eq!(little, [1, 2, 0, 0, 0, 0, 4, 0, 0, 0, 0xfe, 0xff, 0xff, 0xff]);
   assert_eq!(big, [1, 2, 0, 0, 0, 0, 4, 0, 0, 0, 0xff, 0xff, 0xff, 0xfe]);
 
-  assert_eq!(wrong_count.unwrap_err()
-                        .kind(),
-             io::ErrorKind::InvalidInput);
+  assert_eq!(wrong_count.unwrap_err().kind(), io::ErrorKind::InvalidInput);
   Ok(())
 }
 
@@ -50,6 +50,7 @@ fn encode_tuple_body__writes_null_bitmap_and_values_in_line_byte_order() -> io::
 #[test]
 #[expect(non_snake_case, reason = "project convention separates method and behavior with two underscores")]
 fn decode_tuple_body__rejects_inconsistent_offsets() -> io::Result<()> {
+  //
   let schema: TableSchema<'_> = TableSchema::new(&[ColumnType::Int32; 2]);
   let bytes: [u8; 14] = [1, 2, 0, 0, 0, 0, 4, 0, 0, 0, 0xff, 0xff, 0xff, 0xfe];
   let mut broken: [u8; 14] = bytes;
@@ -65,11 +66,7 @@ fn decode_tuple_body__rejects_inconsistent_offsets() -> io::Result<()> {
 
   assert_eq!(values, [ColumnValue::Null, ColumnValue::Int32(-2)]);
 
-  assert_eq!(short.unwrap_err()
-                  .kind(),
-             io::ErrorKind::InvalidData);
-  assert_eq!(wrong_offset.unwrap_err()
-                         .kind(),
-             io::ErrorKind::InvalidData);
+  assert_eq!(short.unwrap_err().kind(), io::ErrorKind::InvalidData);
+  assert_eq!(wrong_offset.unwrap_err().kind(), io::ErrorKind::InvalidData);
   Ok(())
 }
