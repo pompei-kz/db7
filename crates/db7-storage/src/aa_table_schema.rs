@@ -105,7 +105,7 @@ struct Tuple_FLAGS {
 /// Области перед значениями колонок в теле кортежа.
 #[rustfmt::skip]
 #[allow(non_camel_case_types, reason = "project convention for binary representations")]
-struct TupleHeader_DATA {
+struct TupleBodyHeader_DATA {
 
   /// Биты присутствия значений. Пустая карта означает, что все значения присутствуют.
   null_bitmap: Vec<u8>,
@@ -191,7 +191,7 @@ impl ColumnDescriptor_DATA {
   }
 }
 
-impl TupleHeader_DATA {
+impl TupleBodyHeader_DATA {
   fn read(bytes: &[u8], count: usize) -> io::Result<(Self, &[u8])> {
     //
     let (&flags, remaining): (&u8, &[u8]) = bytes.split_first().ok_or_else(|| {
@@ -319,7 +319,7 @@ impl TableSchema<'_> {
       ));
     }
 
-    let mut header: TupleHeader_DATA = TupleHeader_DATA {
+    let mut header: TupleBodyHeader_DATA = TupleBodyHeader_DATA {
       null_bitmap: if values.contains(&ColumnValue::Null) {
         vec![0; count.div_ceil(8)]
       } else {
@@ -368,7 +368,7 @@ impl TableSchema<'_> {
   pub fn decode_tuple_body(&self, order: ByteOrder, bytes: &[u8]) -> io::Result<Vec<ColumnValue>> {
     //
     let count: usize = usize::from(self.column_count()?);
-    let (header, data): (TupleHeader_DATA, &[u8]) = TupleHeader_DATA::read(bytes, count)?;
+    let (header, data): (TupleBodyHeader_DATA, &[u8]) = TupleBodyHeader_DATA::read(bytes, count)?;
     let mut start: usize = 0;
     let mut values: Vec<ColumnValue> = Vec::with_capacity(count);
     for (index, (&column, &end)) in self.columns.iter().zip(&header.end_offsets).enumerate() {

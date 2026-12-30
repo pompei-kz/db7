@@ -6,7 +6,7 @@ use db7_err::p;
 
 use std::{cmp::Ordering, io};
 
-use db7_storage::RowVersionHeader_DATA;
+use db7_storage::TupleHeader_DATA;
 use db7_tr::{TransactionShortId, TransactionState, TransactionStore};
 
 use crate::Snapshot;
@@ -75,7 +75,7 @@ pub(crate) async fn visible(
   store: &TransactionStore,
   snapshot: &Snapshot,
   own_root: Option<TransactionShortId>,
-  header: RowVersionHeader_DATA,
+  header: TupleHeader_DATA,
 ) -> io::Result<bool> {
   //
   if !header.flags.created_by_transaction_id_frozen()

@@ -1,4 +1,4 @@
-//! Общие типы версий строк физической таблицы.
+//! Общие типы адреса и транзакционного заголовка кортежа.
 //!
 //! Задаёт постоянный адрес кортежа и бинарный формат его транзакционного заголовка.
 
@@ -9,25 +9,25 @@ use std::io;
 use db7_common::ByteOrder;
 use db7_tr::TransactionShortId;
 
-use crate::{DataLineId, SegmentIndex};
+use crate::SegmentIndex;
 
 /// Размер транзакционного заголовка в байтах.
 #[expect(non_upper_case_globals, reason = "keeps the type name in the size constant")]
-pub(crate) const RowVersionHeader_SIZE_BYTES: usize = size_of::<RowVersionHeader_DATA>();
+pub(crate) const TupleHeader_SIZE_BYTES: usize = size_of::<TupleHeader_DATA>();
 
-const _: () = assert!(RowVersionHeader_SIZE_BYTES == 9);
+const _: () = assert!(TupleHeader_SIZE_BYTES == 9);
 const _: () = assert!(size_of::<Option<TransactionShortId>>() == 4);
 
-/// Адрес версии строки в наборе DATA.
+/// Адрес кортежа внутри известного набора сегментных файлов.
+///
+/// Идентификаторы линии данных и набора в ссылке не хранятся и определяются
+/// вызывающей стороной или контекстом операции.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[rustfmt::skip]
-pub struct RowVersionRef {
+pub struct TupleRef {
 
-  /// Идентификатор линии физической таблицы.
-  pub data_line_id: DataLineId,
-
-  /// Индекс сегмента в наборе DATA.
-  pub segment: SegmentIndex,
+  /// Индекс сегмента внутри набора.
+  pub segment_index: SegmentIndex,
 
   /// Индекс кортежа в сегменте.
   pub tuple_index: usize,
@@ -38,7 +38,7 @@ pub struct RowVersionRef {
 #[derive(PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 #[rustfmt::skip]
 #[allow(non_camel_case_types, reason = "project convention for binary representations")]
-pub struct RowVersion_FLAGS {
+pub struct TupleHeader_FLAGS {
 
   /// Создание зафиксировано и предшествует всем снимкам.
   pub created_by_transaction_id_frozen: bool,
@@ -53,7 +53,7 @@ pub struct RowVersion_FLAGS {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::NoUninit, bytemuck::CheckedBitPattern)]
 #[rustfmt::skip]
 #[allow(non_camel_case_types, reason = "project convention for binary representations")]
-pub struct RowVersionHeader_DATA {
+pub struct TupleHeader_DATA {
 
   /// Ненулевой короткий ID транзакции, создавшей версию.
   pub created_by_transaction_id: TransactionShortId,
@@ -62,14 +62,14 @@ pub struct RowVersionHeader_DATA {
   pub invalidated_by_transaction_id: Option<TransactionShortId>,
 
   /// Транзакционные флаги версии.
-  pub flags: RowVersion_FLAGS,
+  pub flags: TupleHeader_FLAGS,
 }
 
-impl RowVersionHeader_DATA {
+impl TupleHeader_DATA {
   /// Создаёт заголовок новой версии.
   pub fn new(creator: TransactionShortId) -> Self {
     //
-    Self { created_by_transaction_id: creator, invalidated_by_transaction_id: None, flags: RowVersion_FLAGS::new() }
+    Self { created_by_transaction_id: creator, invalidated_by_transaction_id: None, flags: TupleHeader_FLAGS::new() }
   }
 
   fn convert_byte_order(self, order: ByteOrder) -> Self {
@@ -89,7 +89,7 @@ impl RowVersionHeader_DATA {
 
   pub(crate) fn decode(bytes: &[u8], order: ByteOrder) -> io::Result<Self> {
     //
-    let encoded: Self = bytemuck::checked::try_pod_read_unaligned(bytes.get(..RowVersionHeader_SIZE_BYTES).ok_or_else(|| {
+    let encoded: Self = bytemuck::checked::try_pod_read_unaligned(bytes.get(..TupleHeader_SIZE_BYTES).ok_or_else(|| {
       db7_err::with_parameters(
         invalid(
           p!(LFL5ae4LgP),
@@ -98,7 +98,7 @@ impl RowVersionHeader_DATA {
         ),
         [
           db7_err::ErrorParameter::Unsigned { name: "actual_size", value: bytes.len() as u64 },
-          db7_err::ErrorParameter::Unsigned { name: "expected_size", value: RowVersionHeader_SIZE_BYTES as u64 },
+          db7_err::ErrorParameter::Unsigned { name: "expected_size", value: TupleHeader_SIZE_BYTES as u64 },
         ],
       )
     })?)
@@ -111,7 +111,7 @@ impl RowVersionHeader_DATA {
           "invalid row version header",
           io::Error::new(io::ErrorKind::InvalidData, error.to_string()),
         ),
-        db7_err::ErrorParameter::Unsigned { name: "header_size", value: RowVersionHeader_SIZE_BYTES as u64 },
+        db7_err::ErrorParameter::Unsigned { name: "header_size", value: TupleHeader_SIZE_BYTES as u64 },
       )
     })?;
     let header: Self = encoded.convert_byte_order(order);
@@ -131,7 +131,7 @@ impl RowVersionHeader_DATA {
   pub(crate) fn write(self, bytes: &mut [u8], order: ByteOrder) {
     //
     let encoded: Self = self.convert_byte_order(order);
-    bytes[..RowVersionHeader_SIZE_BYTES].copy_from_slice(bytemuck::bytes_of(&encoded));
+    bytes[..TupleHeader_SIZE_BYTES].copy_from_slice(bytemuck::bytes_of(&encoded));
   }
 }
 
@@ -141,5 +141,5 @@ fn invalid(place_id: db7_err::PlaceId, code: db7_err::ErrorCode, message: &'stat
 }
 
 #[cfg(test)]
-#[path = "aa_row_version_aatst.rs"]
+#[path = "aa_tuple_aatst.rs"]
 mod tests;

@@ -15,8 +15,8 @@ use db7_fs::{FileMode, FileSystem, StorageFile};
 use db7_tr::TransactionShortId;
 
 use crate::{
-  DataLine, DataLineId, DataLineLayout, LineOptions, PhysicalTableSegmentSet::Data, RowVersionHeader_DATA, RowVersionRef, Segment,
-  SegmentCacheMirror, SegmentIndex, aa_row_version::RowVersionHeader_SIZE_BYTES,
+  DataLine, DataLineId, DataLineLayout, LineOptions, PhysicalTableSegmentSet::Data, Segment, SegmentCacheMirror, SegmentIndex,
+  TupleHeader_DATA, TupleRef, aa_tuple::TupleHeader_SIZE_BYTES,
 };
 
 const VERSION_MARKER: &[u8] = b"DB7V\x02";
@@ -226,10 +226,11 @@ impl PhysicalTable {
   }
 
   /// Читает заголовок и тело версии по её адресу.
-  pub async fn read(&self, address: RowVersionRef) -> io::Result<(RowVersionHeader_DATA, Vec<u8>)> {
+  pub async fn read(&self, address: TupleRef) -> io::Result<(TupleHeader_DATA, Vec<u8>)> {
     //
     self.read_slot(address).await?.ok_or_else(|| {
       with_row_address(
+        self.id,
         invalid(
           p!(RzE3NJEae8),
           db7_err::ErrorCode::RowVersionSlotIsEmpty,
@@ -241,38 +242,34 @@ impl PhysicalTable {
   }
 
   /// Читает версию по адресу. Пустой слот возвращает `None`.
-  pub async fn read_slot(&self, address: RowVersionRef) -> io::Result<Option<(RowVersionHeader_DATA, Vec<u8>)>> {
+  pub async fn read_slot(&self, address: TupleRef) -> io::Result<Option<(TupleHeader_DATA, Vec<u8>)>> {
     //
-    self.check_address(address)?;
+    self.check_row_versions()?;
     let order: ByteOrder = self.line.metadata().data_byte_order;
     self
-      .read_segment(Data, address.segment, |segment: Segment<'_>| {
+      .read_segment(Data, address.segment_index, |segment: Segment<'_>| {
         if address.tuple_index >= segment.tuple_count() {
           return Err(with_row_address(
+            self.id,
             invalid(p!(y8iaUaPxqB), db7_err::ErrorCode::UnknownRowVersion, "unknown row version"),
             address,
           ));
         }
         segment
           .tuple(address.tuple_index)
-          .map(|bytes: &[u8]| {
-            Ok((
-              RowVersionHeader_DATA::decode(bytes, order)?,
-              bytes[RowVersionHeader_SIZE_BYTES..].to_vec(),
-            ))
-          })
+          .map(|bytes: &[u8]| Ok((TupleHeader_DATA::decode(bytes, order)?, bytes[TupleHeader_SIZE_BYTES..].to_vec())))
           .transpose()
       })
       .await?
   }
 
   /// Добавляет версию и возвращает её постоянный адрес.
-  pub async fn append(&mut self, creator: TransactionShortId, body: &[u8]) -> io::Result<RowVersionRef> {
+  pub async fn append(&mut self, creator: TransactionShortId, body: &[u8]) -> io::Result<TupleRef> {
     //
     self.check_row_versions()?;
     let meta: crate::DataLineMeta = self.line.metadata();
-    let mut bytes: Vec<u8> = vec![0; RowVersionHeader_SIZE_BYTES];
-    RowVersionHeader_DATA::new(creator).write(&mut bytes, meta.data_byte_order);
+    let mut bytes: Vec<u8> = vec![0; TupleHeader_SIZE_BYTES];
+    TupleHeader_DATA::new(creator).write(&mut bytes, meta.data_byte_order);
     bytes.extend_from_slice(body);
     let size: usize = meta.segment_size_bytes as usize;
     let header: usize = meta.segment_header_size_bytes as usize;
@@ -288,30 +285,31 @@ impl PhysicalTable {
       slices = vec![tuples.last().expect("appended tuple").as_slice()];
     }
     self.write_tuples(Data, segment, &slices).await?;
-    Ok(RowVersionRef { data_line_id: self.id, segment, tuple_index: slices.len() - 1 })
+    Ok(TupleRef { segment_index: segment, tuple_index: slices.len() - 1 })
   }
 
   /// Обновляет заголовок версии по неизменному адресу.
-  pub async fn write_header(&mut self, address: RowVersionRef, header: RowVersionHeader_DATA) -> io::Result<()> {
+  pub async fn write_header(&mut self, address: TupleRef, header: TupleHeader_DATA) -> io::Result<()> {
     //
-    self.check_address(address)?;
-    let mut tuples: Vec<Vec<u8>> = self.tuples(address.segment).await?;
+    self.check_row_versions()?;
+    let mut tuples: Vec<Vec<u8>> = self.tuples(address.segment_index).await?;
     let tuple: &mut Vec<u8> = tuples.get_mut(address.tuple_index).ok_or_else(|| {
       with_row_address(
+        self.id,
         invalid(p!(gsrIMz8KGp), db7_err::ErrorCode::UnknownRowVersion, "unknown row version"),
         address,
       )
     })?;
     let order: ByteOrder = self.line.metadata().data_byte_order;
-    RowVersionHeader_DATA::decode(tuple, order)?;
+    TupleHeader_DATA::decode(tuple, order)?;
     header.write(tuple, order);
-    RowVersionHeader_DATA::decode(tuple, order)?;
+    TupleHeader_DATA::decode(tuple, order)?;
     let slices: Vec<&[u8]> = tuples.iter().map(Vec::as_slice).collect();
-    self.write_tuples(Data, address.segment, &slices).await
+    self.write_tuples(Data, address.segment_index, &slices).await
   }
 
   /// Возвращает заголовки одного сегмента для очистки.
-  pub async fn headers(&self, index: SegmentIndex) -> io::Result<Vec<Option<RowVersionHeader_DATA>>> {
+  pub async fn headers(&self, index: SegmentIndex) -> io::Result<Vec<Option<TupleHeader_DATA>>> {
     //
     self.check_row_versions()?;
     let order: ByteOrder = self.line.metadata().data_byte_order;
@@ -321,7 +319,7 @@ impl PhysicalTable {
           .map(|index: usize| {
             segment
               .tuple(index)
-              .map(|bytes: &[u8]| RowVersionHeader_DATA::decode(bytes, order))
+              .map(|bytes: &[u8]| TupleHeader_DATA::decode(bytes, order))
               .transpose()
           })
           .collect()
@@ -331,19 +329,20 @@ impl PhysicalTable {
 
   /// Удаляет кортеж из сегмента, сохраняя индекс слота.
   /// Вызывающий подтверждает, что версия окончательно невидима для всех снимков.
-  pub async fn remove_version(&mut self, address: RowVersionRef) -> io::Result<()> {
+  pub async fn remove_version(&mut self, address: TupleRef) -> io::Result<()> {
     //
-    self.check_address(address)?;
-    let mut tuples: Vec<Vec<u8>> = self.tuples(address.segment).await?;
+    self.check_row_versions()?;
+    let mut tuples: Vec<Vec<u8>> = self.tuples(address.segment_index).await?;
     let tuple: &mut Vec<u8> = tuples.get_mut(address.tuple_index).ok_or_else(|| {
       with_row_address(
+        self.id,
         invalid(p!(DFCDKyVwSu), db7_err::ErrorCode::UnknownRowVersion, "unknown row version"),
         address,
       )
     })?;
     tuple.clear();
     let slices: Vec<&[u8]> = tuples.iter().map(Vec::as_slice).collect();
-    self.write_tuples(Data, address.segment, &slices).await
+    self.write_tuples(Data, address.segment_index, &slices).await
   }
 
   /// Возвращает число сегментов с версиями.
@@ -369,26 +368,6 @@ impl PhysicalTable {
     Ok(())
   }
 
-  fn check_address(&self, address: RowVersionRef) -> io::Result<()> {
-    //
-    self.check_row_versions()?;
-    if address.data_line_id != self.id {
-      return Err(with_row_address(
-        db7_err::with_parameter(
-          db7_err::new(
-            p!(BSaYbBR0W6),
-            db7_err::ErrorCode::RowBelongsToAnotherTable,
-            io::ErrorKind::InvalidInput,
-            "row belongs to another table",
-          ),
-          db7_err::ErrorParameter::Unsigned { name: "expected_table_id", value: self.id.get().into() },
-        ),
-        address,
-      ));
-    }
-    Ok(())
-  }
-
   async fn tuples(&self, segment: SegmentIndex) -> io::Result<Vec<Vec<u8>>> {
     //
     self
@@ -406,13 +385,13 @@ fn invalid(place_id: db7_err::PlaceId, code: db7_err::ErrorCode, message: &'stat
   db7_err::new(place_id, code, io::ErrorKind::InvalidData, message)
 }
 
-fn with_row_address(error: io::Error, address: RowVersionRef) -> io::Error {
+fn with_row_address(data_line_id: DataLineId, error: io::Error, address: TupleRef) -> io::Error {
   //
   db7_err::with_parameters(
     error,
     [
-      db7_err::ErrorParameter::Unsigned { name: "table_id", value: address.data_line_id.get().into() },
-      db7_err::ErrorParameter::Unsigned { name: "segment_index", value: address.segment.0 },
+      db7_err::ErrorParameter::Unsigned { name: "table_id", value: data_line_id.get().into() },
+      db7_err::ErrorParameter::Unsigned { name: "segment_index", value: address.segment_index.0 },
       db7_err::ErrorParameter::Unsigned { name: "tuple_index", value: address.tuple_index as u64 },
     ],
   )

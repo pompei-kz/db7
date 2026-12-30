@@ -12,7 +12,7 @@ mod operation_context_handle;
 mod visibility;
 
 pub use aa_context::{OperationContextId, Snapshot, SnapshotId};
-pub use db7_storage::RowVersionRef;
+pub use db7_storage::TupleRef;
 pub use manager::{OperationContextManager, OperationDatabase};
 pub use operation_context::OperationContext;
 pub use operation_context_handle::OperationContextHandle;

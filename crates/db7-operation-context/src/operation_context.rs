@@ -6,7 +6,7 @@ use db7_err::p;
 
 use std::{collections::BTreeSet, io, sync::Arc};
 
-use db7_storage::{DataLineId, PhysicalTable, RowVersionHeader_DATA, RowVersionRef};
+use db7_storage::{DataLineId, PhysicalTable, TupleHeader_DATA, TupleRef};
 use db7_tr::{TransactionShortId, TransactionState};
 
 use crate::{
@@ -132,12 +132,12 @@ impl OperationContext {
   }
 
   /// Читает тело версии, видимой указанному снимку.
-  pub async fn read_row(&self, snapshot: SnapshotId, address: RowVersionRef) -> io::Result<Option<Vec<u8>>> {
+  /// `address` указывает кортеж в основном НСФ линии `data_line_id`.
+  pub async fn read_row(&self, snapshot: SnapshotId, data_line_id: DataLineId, address: TupleRef) -> io::Result<Option<Vec<u8>>> {
     //
     let state: async_lock::MutexGuard<'_, DatabaseState> = self.database.state.lock().await;
     let snapshot: &Snapshot = self.get_snapshot(&state, snapshot)?;
-    let Some((header, body)): Option<(RowVersionHeader_DATA, Vec<u8>)> = table(&state, address.data_line_id)?.read_slot(address).await?
-    else {
+    let Some((header, body)): Option<(TupleHeader_DATA, Vec<u8>)> = table(&state, data_line_id)?.read_slot(address).await? else {
       return Ok(None);
     };
     Ok(
@@ -148,7 +148,8 @@ impl OperationContext {
   }
 
   /// Добавляет версию строки, лениво выдавая ID транзакции.
-  pub async fn insert_row(&mut self, data_line_id: DataLineId, body: &[u8]) -> io::Result<RowVersionRef> {
+  /// Возвращённая ссылка относится к основному НСФ линии `data_line_id`.
+  pub async fn insert_row(&mut self, data_line_id: DataLineId, body: &[u8]) -> io::Result<TupleRef> {
     //
     let database: Arc<OperationDatabase> = self.database.clone();
     let mut state: async_lock::MutexGuard<'_, DatabaseState> = database.state.lock().await;
@@ -156,21 +157,28 @@ impl OperationContext {
     table(&state, data_line_id)?;
     self.rollback_only = true;
     let owner: TransactionShortId = self.issue(&mut state).await?;
-    let address: RowVersionRef = table_mut(&mut state, data_line_id)?.append(owner, body).await?;
+    let address: TupleRef = table_mut(&mut state, data_line_id)?.append(owner, body).await?;
     self.rollback_only = false;
     Ok(address)
   }
 
   /// Добавляет новую версию и помечает прежнюю версию удалённой в текущей транзакции.
-  pub async fn update_row(&mut self, snapshot: SnapshotId, address: RowVersionRef, body: &[u8]) -> io::Result<RowVersionRef> {
+  /// Обе ссылки относятся к основному НСФ линии `data_line_id`.
+  pub async fn update_row(
+    &mut self,
+    snapshot: SnapshotId,
+    data_line_id: DataLineId,
+    address: TupleRef,
+    body: &[u8],
+  ) -> io::Result<TupleRef> {
     //
     let database: Arc<OperationDatabase> = self.database.clone();
     let mut state: async_lock::MutexGuard<'_, DatabaseState> = database.state.lock().await;
-    let mut header: RowVersionHeader_DATA = self.check_update(&state, snapshot, address).await?;
+    let mut header: TupleHeader_DATA = self.check_update(&state, snapshot, data_line_id, address).await?;
     self.rollback_only = true;
     let id: TransactionShortId = self.issue(&mut state).await?;
-    let table: &mut PhysicalTable = table_mut(&mut state, address.data_line_id)?;
-    let replacement: RowVersionRef = table.append(id, body).await?;
+    let table: &mut PhysicalTable = table_mut(&mut state, data_line_id)?;
+    let replacement: TupleRef = table.append(id, body).await?;
     header.invalidated_by_transaction_id = Some(id);
     table.write_header(address, header).await?;
     self.rollback_only = false;
@@ -178,14 +186,15 @@ impl OperationContext {
   }
 
   /// Помечает видимую версию удалённой, сохраняя её адрес и тело.
-  pub async fn delete_row(&mut self, snapshot: SnapshotId, address: RowVersionRef) -> io::Result<()> {
+  /// `address` указывает кортеж в основном НСФ линии `data_line_id`.
+  pub async fn delete_row(&mut self, snapshot: SnapshotId, data_line_id: DataLineId, address: TupleRef) -> io::Result<()> {
     //
     let database: Arc<OperationDatabase> = self.database.clone();
     let mut state: async_lock::MutexGuard<'_, DatabaseState> = database.state.lock().await;
-    let mut header: RowVersionHeader_DATA = self.check_update(&state, snapshot, address).await?;
+    let mut header: TupleHeader_DATA = self.check_update(&state, snapshot, data_line_id, address).await?;
     self.rollback_only = true;
     header.invalidated_by_transaction_id = Some(self.issue(&mut state).await?);
-    table_mut(&mut state, address.data_line_id)?.write_header(address, header).await?;
+    table_mut(&mut state, data_line_id)?.write_header(address, header).await?;
     self.rollback_only = false;
     Ok(())
   }
@@ -416,10 +425,16 @@ impl OperationContext {
       })
   }
 
-  async fn check_update(&self, state: &DatabaseState, snapshot: SnapshotId, address: RowVersionRef) -> io::Result<RowVersionHeader_DATA> {
+  async fn check_update(
+    &self,
+    state: &DatabaseState,
+    snapshot: SnapshotId,
+    data_line_id: DataLineId,
+    address: TupleRef,
+  ) -> io::Result<TupleHeader_DATA> {
     //
     let snapshot: &Snapshot = self.get_snapshot(state, snapshot)?;
-    let (header, _): (RowVersionHeader_DATA, Vec<u8>) = table(state, address.data_line_id)?.read(address).await?;
+    let (header, _): (TupleHeader_DATA, Vec<u8>) = table(state, data_line_id)?.read(address).await?;
     if !visibility::visible(&state.transactions, snapshot, self.transaction_id(), header).await? {
       return Err(self.with_row_context(
         input(
@@ -428,6 +443,7 @@ impl OperationContext {
           "row version is not visible",
         ),
         snapshot.id,
+        data_line_id,
         address,
       ));
     }
@@ -445,6 +461,7 @@ impl OperationContext {
             db7_err::ErrorParameter::Unsigned { name: "conflicting_transaction_id", value: id.get().into() },
           ),
           snapshot.id,
+          data_line_id,
           address,
         ));
       }
@@ -467,14 +484,14 @@ impl OperationContext {
     db7_err::with_parameters(error, parameters)
   }
 
-  fn with_row_context(&self, error: io::Error, snapshot: SnapshotId, address: RowVersionRef) -> io::Error {
+  fn with_row_context(&self, error: io::Error, snapshot: SnapshotId, data_line_id: DataLineId, address: TupleRef) -> io::Error {
     //
     self.with_context(db7_err::with_parameters(
       error,
       [
         db7_err::ErrorParameter::Unsigned { name: "snapshot_id", value: snapshot },
-        db7_err::ErrorParameter::Unsigned { name: "table_id", value: address.data_line_id.get().into() },
-        db7_err::ErrorParameter::Unsigned { name: "segment_index", value: address.segment.0 },
+        db7_err::ErrorParameter::Unsigned { name: "table_id", value: data_line_id.get().into() },
+        db7_err::ErrorParameter::Unsigned { name: "segment_index", value: address.segment_index.0 },
         db7_err::ErrorParameter::Unsigned { name: "tuple_index", value: address.tuple_index as u64 },
       ],
     ))

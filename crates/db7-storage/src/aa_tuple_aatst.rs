@@ -8,7 +8,7 @@ use super::*;
 #[test]
 fn converts_header_in_both_byte_orders() -> io::Result<()> {
   //
-  let mut header: RowVersionHeader_DATA = RowVersionHeader_DATA::new(TransactionShortId::new(0x0102_0304).unwrap());
+  let mut header: TupleHeader_DATA = TupleHeader_DATA::new(TransactionShortId::new(0x0102_0304).unwrap());
   header.invalidated_by_transaction_id = TransactionShortId::new(0x1112_1314);
   header.flags.set_created_by_transaction_id_frozen(true);
   let mut little: [u8; 10] = [0; 10];
@@ -18,12 +18,12 @@ fn converts_header_in_both_byte_orders() -> io::Result<()> {
   //
   header.write(&mut little[1..], ByteOrder::LittleEndian);
   header.write(&mut big[1..], ByteOrder::BigEndian);
-  let little_read: RowVersionHeader_DATA = RowVersionHeader_DATA::decode(&little[1..], ByteOrder::LittleEndian)?;
-  let big_read: RowVersionHeader_DATA = RowVersionHeader_DATA::decode(&big[1..], ByteOrder::BigEndian)?;
+  let little_read: TupleHeader_DATA = TupleHeader_DATA::decode(&little[1..], ByteOrder::LittleEndian)?;
+  let big_read: TupleHeader_DATA = TupleHeader_DATA::decode(&big[1..], ByteOrder::BigEndian)?;
   //
   //
 
-  assert_eq!(RowVersionHeader_SIZE_BYTES, 9);
+  assert_eq!(TupleHeader_SIZE_BYTES, 9);
   assert_eq!(&little[1..], &[4, 3, 2, 1, 0x14, 0x13, 0x12, 0x11, 1]);
   assert_eq!(&big[1..], &[1, 2, 3, 4, 0x11, 0x12, 0x13, 0x14, 1]);
 
@@ -45,11 +45,11 @@ fn decode__accepts_one_and_rejects_invalid_header() -> io::Result<()> {
 
   //
   //
-  let header: RowVersionHeader_DATA = RowVersionHeader_DATA::decode(&valid, ByteOrder::LittleEndian)?;
-  let live: RowVersionHeader_DATA = RowVersionHeader_DATA::decode(&no_invalidator, ByteOrder::LittleEndian)?;
-  let missing: io::Error = RowVersionHeader_DATA::decode(&absent, ByteOrder::LittleEndian).unwrap_err();
-  let flags: io::Error = RowVersionHeader_DATA::decode(&reserved, ByteOrder::LittleEndian).unwrap_err();
-  let short: io::Error = RowVersionHeader_DATA::decode(&valid[..8], ByteOrder::LittleEndian).unwrap_err();
+  let header: TupleHeader_DATA = TupleHeader_DATA::decode(&valid, ByteOrder::LittleEndian)?;
+  let live: TupleHeader_DATA = TupleHeader_DATA::decode(&no_invalidator, ByteOrder::LittleEndian)?;
+  let missing: io::Error = TupleHeader_DATA::decode(&absent, ByteOrder::LittleEndian).unwrap_err();
+  let flags: io::Error = TupleHeader_DATA::decode(&reserved, ByteOrder::LittleEndian).unwrap_err();
+  let short: io::Error = TupleHeader_DATA::decode(&valid[..8], ByteOrder::LittleEndian).unwrap_err();
   //
   //
 

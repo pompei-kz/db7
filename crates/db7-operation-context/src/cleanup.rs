@@ -6,7 +6,7 @@ use db7_err::p;
 
 use std::{collections::BTreeSet, io};
 
-use db7_storage::{DataLineId, RowVersionHeader_DATA, RowVersionRef, SegmentIndex};
+use db7_storage::{DataLineId, SegmentIndex, TupleHeader_DATA, TupleRef};
 use db7_tr::{TransactionShortId, TransactionState, TransactionStore};
 
 use crate::{
@@ -153,11 +153,11 @@ async fn clean_tables(state: &mut DatabaseState, overlapping: bool) -> io::Resul
     for index in 0..table.segment_count()? {
       let segment: SegmentIndex = SegmentIndex(index);
       for (tuple_index, slot) in table.headers(segment).await?.into_iter().enumerate() {
-        let Some(original): Option<RowVersionHeader_DATA> = slot else {
+        let Some(original): Option<TupleHeader_DATA> = slot else {
           continue;
         };
-        let address: RowVersionRef = RowVersionRef { data_line_id: table.id(), segment, tuple_index };
-        let mut header: RowVersionHeader_DATA = original;
+        let address: TupleRef = TupleRef { segment_index: segment, tuple_index };
+        let mut header: TupleHeader_DATA = original;
         let mut row_blocked: bool = false;
         let creator: TransactionShortId = header.created_by_transaction_id;
         if !header.flags.created_by_transaction_id_frozen() && chain_needs_retirement(&state.transactions, creator, overlapping).await? {

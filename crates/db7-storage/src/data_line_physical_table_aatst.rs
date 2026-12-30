@@ -28,19 +28,19 @@ async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Res
 
   let creator: TransactionShortId = TransactionShortId::new(0x0102_0304).unwrap();
   let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), data_line_id, cache.clone()).await?;
-  let removed: RowVersionRef = table.append(creator, b"obsolete").await?;
-  let neighbor: RowVersionRef = table.append(creator, b"neighbor").await?;
+  let removed: TupleRef = table.append(creator, b"obsolete").await?;
+  let neighbor: TupleRef = table.append(creator, b"neighbor").await?;
 
   //
   //
   table.remove_version(removed).await?;
-  let appended: RowVersionRef = table.append(creator, b"appended").await?;
+  let appended: TupleRef = table.append(creator, b"appended").await?;
   table.flush().await?;
   drop(table);
 
   let mut table: PhysicalTable = PhysicalTable::open(fs.directory(), data_line_id, cache.clone()).await?;
-  let empty: Option<(RowVersionHeader_DATA, Vec<u8>)> = table.read_slot(removed).await?;
-  let (mut header, body): (RowVersionHeader_DATA, Vec<u8>) = table.read(neighbor).await?;
+  let empty: Option<(TupleHeader_DATA, Vec<u8>)> = table.read_slot(removed).await?;
+  let (mut header, body): (TupleHeader_DATA, Vec<u8>) = table.read(neighbor).await?;
   header.invalidated_by_transaction_id = TransactionShortId::new(0x1112_1314);
   table.write_header(neighbor, header).await?;
   table.flush().await?;
@@ -48,9 +48,9 @@ async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Res
 
   let table: PhysicalTable = PhysicalTable::open(fs.directory(), data_line_id, cache).await?;
   let missing: Option<io::Error> = table.read(removed).await.err();
-  let (updated, _): (RowVersionHeader_DATA, Vec<u8>) = table.read(neighbor).await?;
+  let (updated, _): (TupleHeader_DATA, Vec<u8>) = table.read(neighbor).await?;
   let stored: [u8; 8] = table
-    .read_segment(Data, neighbor.segment, |segment: Segment<'_>| {
+    .read_segment(Data, neighbor.segment_index, |segment: Segment<'_>| {
       segment.tuple(neighbor.tuple_index).unwrap()[..8].try_into().unwrap()
     })
     .await?;
@@ -66,7 +66,6 @@ async fn preserves_tuple_addresses_and_line_byte_order_after_reopen() -> io::Res
       .parameters()
       .contains(&db7_err::ErrorParameter::Unsigned { name: "tuple_index", value: removed.tuple_index as u64 })
   );
-  assert_eq!(neighbor.data_line_id, data_line_id);
   assert_eq!(neighbor.tuple_index, 1);
   assert_eq!(appended.tuple_index, 2);
   assert_eq!(body, b"neighbor");
