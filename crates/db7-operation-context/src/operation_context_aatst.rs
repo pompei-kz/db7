@@ -11,7 +11,7 @@ use db7_storage::{ColumnType, ColumnValue, DataLineId, LineOptions, PhysicalTabl
 use db7_tr::{TransactionOptions, TransactionShortId, TransactionState, TransactionStore};
 use db7_wal::{Wal, WalOptions};
 
-use crate::{OperationContextGuard, OperationContextHandle, OperationContextManager, OperationDatabase, RowVersionRef, SnapshotId};
+use crate::{OperationContextHandle, OperationContextManager, OperationDatabase, RowVersionRef, SnapshotId};
 
 #[path = "operation_context_for_tests.rs"]
 mod support;
@@ -70,8 +70,7 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   db.register_table(table).await?;
 
   let manager: OperationContextManager = OperationContextManager::default();
-  let context: OperationContextHandle = manager.create(db.clone());
-  let mut operation: OperationContextGuard<'_> = context.lock().await;
+  let mut operation: OperationContextHandle<'_> = manager.create(db.clone());
 
   //
   //
@@ -87,10 +86,7 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   operation.commit_transaction().await?;
   wal.checkpoint(async || Ok(())).await?;
   drop(wal);
-  let context_id: u64 = operation.id();
-  drop(operation);
-  manager.close(context_id).await?;
-  drop(context);
+  operation.close().await?;
   drop(db);
 
   let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
@@ -103,16 +99,13 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   let committed: TransactionState = transactions.state_short(tx).await?;
   let reopened: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
   reopened.register_table(table).await?;
-  let context: OperationContextHandle = manager.create(reopened);
-  let mut operation: OperationContextGuard<'_> = context.lock().await;
+  let mut operation: OperationContextHandle<'_> = manager.create(reopened);
   operation.begin_transaction()?;
   let snapshot: SnapshotId = operation.create_snapshot().await?;
   let invisible: Option<Vec<u8>> = operation.read_row(snapshot, original).await?;
   let visible: Option<Vec<u8>> = operation.read_row(snapshot, replacement).await?;
   let unchanged: Option<Vec<u8>> = operation.read_row(snapshot, second).await?;
-  let reopened_id: u64 = operation.id();
-  drop(operation);
-  manager.close(reopened_id).await?;
+  operation.close().await?;
   //
   //
 
@@ -167,8 +160,7 @@ async fn reports_operation_context_and_missing_savepoint_parameters() -> io::Res
   .await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
   let manager: OperationContextManager = OperationContextManager::default();
-  let context: OperationContextHandle = manager.create(db);
-  let mut operation: OperationContextGuard<'_> = context.lock().await;
+  let mut operation: OperationContextHandle<'_> = manager.create(db);
   let context_id: u64 = operation.id();
   operation.begin_transaction()?;
 
@@ -237,12 +229,10 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   db.register_table(table).await?;
 
   let manager: OperationContextManager = OperationContextManager::default();
-  let context: OperationContextHandle = manager.create(db.clone());
-  let mut operation: OperationContextGuard<'_> = context.lock().await;
+  let mut operation: OperationContextHandle<'_> = manager.create(db.clone());
   operation.begin_transaction()?;
   let snapshot: SnapshotId = operation.create_snapshot().await?;
-  let old_context: OperationContextHandle = manager.create(db.clone());
-  let mut old_operation: OperationContextGuard<'_> = old_context.lock().await;
+  let mut old_operation: OperationContextHandle<'_> = manager.create(db.clone());
   old_operation.begin_transaction()?;
   let old_snapshot: SnapshotId = old_operation.create_snapshot().await?;
   db.state
@@ -312,10 +302,8 @@ async fn preserves_snapshot_after_commit_and_hides_rolled_back_versions() -> io:
     .await?;
 
   let manager: OperationContextManager = OperationContextManager::default();
-  let writer: OperationContextHandle = manager.create(db.clone());
-  let reader: OperationContextHandle = manager.create(db);
-  let mut write: OperationContextGuard<'_> = writer.lock().await;
-  let mut read: OperationContextGuard<'_> = reader.lock().await;
+  let mut write: OperationContextHandle<'_> = manager.create(db.clone());
+  let mut read: OperationContextHandle<'_> = manager.create(db);
   write.begin_transaction()?;
   let old: RowVersionRef = write.insert_row(DataLineId::new(75), b"old").await?;
   write.commit_transaction().await?;
@@ -352,5 +340,62 @@ async fn preserves_snapshot_after_commit_and_hides_rolled_back_versions() -> io:
   assert_eq!(later_old, None);
   assert_eq!(later_new.as_deref(), Some(b"new".as_slice()));
   assert_eq!(later_aborted, None);
+  Ok(())
+}
+
+/// Проверяет передачу операционной отменённой задачи в очередь и повтор очистки после её отмены.
+#[tokio::test]
+async fn canceled_task_and_cleanup_preserve_operation_for_retry() -> io::Result<()> {
+  //
+  use std::{
+    future::{Future, pending, poll_fn},
+    task::Poll,
+  };
+
+  let fs: Arc<MemoryFileSystem> = Arc::default();
+  let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
+  let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs));
+  let transactions: TransactionStore = TransactionStore::create(
+    cache,
+    TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() },
+  )
+  .await?;
+  let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
+  let manager: OperationContextManager = OperationContextManager::default();
+  let mut request: std::pin::Pin<Box<_>> = Box::pin(manager.execute(
+    db.clone(),
+    async |operation: &mut crate::OperationContext| -> io::Result<()> {
+      operation.begin_transaction()?;
+      operation.create_snapshot().await?;
+      pending::<()>().await;
+      Ok(())
+    },
+  ));
+
+  //
+  //
+  poll_fn(|cx: &mut std::task::Context<'_>| {
+    assert!(request.as_mut().poll(cx).is_pending());
+    Poll::Ready(())
+  })
+  .await;
+  drop(request);
+  let state: async_lock::MutexGuard<'_, crate::manager::DatabaseState> = db.state.lock().await;
+  let before: usize = state.snapshots.len();
+  let mut cleanup: std::pin::Pin<Box<_>> = Box::pin(manager.reap_abandoned());
+  poll_fn(|cx: &mut std::task::Context<'_>| {
+    assert!(cleanup.as_mut().poll(cx).is_pending());
+    Poll::Ready(())
+  })
+  .await;
+  drop(cleanup);
+  drop(state);
+  manager.reap_abandoned().await?;
+  let after: usize = db.state.lock().await.snapshots.len();
+  //
+  //
+
+  assert_eq!(before, 1);
+  assert_eq!(after, 0);
   Ok(())
 }
