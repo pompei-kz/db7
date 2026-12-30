@@ -2,7 +2,7 @@
 //!
 //! Печатает сообщение об отсутствии подключений в переданный поток и сбрасывает его буфер.
 
-use db7_err::p;
+use db7_err::{err_with_operation, p};
 
 use std::io::{self, Write};
 
@@ -12,8 +12,8 @@ use std::io::{self, Write};
 pub fn run(output: &mut impl Write) -> io::Result<()> {
   //
   writeln!(output, "Клиент db7. Подключений нет.")
-    .map_err(|error: io::Error| db7_err::with_operation(p!(WZsF2EeWEr), error, "запись состояния клиента"))?;
+    .map_err(|error: io::Error| err_with_operation(p!(WZsF2EeWEr), error, "запись состояния клиента"))?;
   output
     .flush()
-    .map_err(|error: io::Error| db7_err::with_operation(p!(WcS2izM1Pe), error, "сброс вывода клиента"))
+    .map_err(|error: io::Error| err_with_operation(p!(WcS2izM1Pe), error, "сброс вывода клиента"))
 }

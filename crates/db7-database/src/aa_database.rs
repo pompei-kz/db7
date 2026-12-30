@@ -7,7 +7,7 @@ use std::{
   path::{Path, PathBuf},
 };
 
-use db7_err::p;
+use db7_err::{err_database_root_must_be_absolute, err_with_path, p};
 use db7_fs::FileSystem;
 
 use crate::{DatabaseFilePrefixes, DatabaseOpenError, database_meta};
@@ -44,9 +44,9 @@ impl Database {
   pub fn open(root: impl AsRef<Path>, file_system: &dyn FileSystem) -> Result<Self, DatabaseOpenError> {
     //
     let root: PathBuf =
-      Self::absolute_root(root.as_ref(), file_system).map_err(|error: io::Error| DatabaseOpenError::root(p!(bReGWJ5hIi), error))?;
+      Self::absolute_root(root.as_ref(), file_system).map_err(|error: io::Error| DatabaseOpenError::err_root(p!(bReGWJ5hIi), error))?;
     let prefixes: DatabaseFilePrefixes =
-      database_meta::read(&root, file_system).map_err(|error: io::Error| DatabaseOpenError::metadata(p!(Pq0zaLIZSo), error))?;
+      database_meta::read(&root, file_system).map_err(|error: io::Error| DatabaseOpenError::err_metadata(p!(Pq0zaLIZSo), error))?;
     Ok(Self { root, prefixes })
   }
 
@@ -73,20 +73,9 @@ impl Database {
     //
     let canonical_root: PathBuf = file_system
       .canonicalize_directory(root)
-      .map_err(|error: io::Error| db7_err::with_path(p!(BmnTWXvXyW), error, root))?;
+      .map_err(|error: io::Error| err_with_path(p!(BmnTWXvXyW), error, root))?;
     if !canonical_root.is_absolute() {
-      return Err(
-        db7_err::DbError::new(
-          db7_err::ErrorCode::DatabaseRootMustBeAbsolute,
-          p!(l1WCLVO8pA),
-          "database root must be absolute",
-          vec![
-            db7_err::ErrorParameter::Path { name: "path", value: canonical_root },
-            db7_err::ErrorParameter::Path { name: "requested_path", value: root.to_path_buf() },
-          ],
-        )
-        .into_io(io::ErrorKind::InvalidInput),
-      );
+      return Err(err_database_root_must_be_absolute(p!(l1WCLVO8pA), canonical_root, root.to_path_buf()));
     }
     Ok(canonical_root)
   }

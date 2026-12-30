@@ -2,7 +2,7 @@
 //!
 //! Две копии после неизменяемого заголовка db.meta защищают перенос эпохи и границы выдачи.
 
-use db7_err::p;
+use db7_err::{err_transaction_cursor_generation, err_transaction_cursor_generation_offset, err_transaction_cursor_slot_offset, p};
 
 use std::io;
 
@@ -84,15 +84,10 @@ impl TransactionCursor {
     let mut latest: Option<Self> = None;
     for index in 0..2u64 {
       let mut bytes: [u8; SLOT_BYTES] = [0; SLOT_BYTES];
-      match file.read_exact_at((index + 1) * STRIDE, &mut bytes).map_err(|error: io::Error| {
-        db7_err::with_parameters(
-          db7_err::with_place(p!(KQuluPYCae), error),
-          [
-            db7_err::ErrorParameter::Unsigned { name: "slot", value: index },
-            db7_err::ErrorParameter::Unsigned { name: "offset", value: (index + 1) * STRIDE },
-          ],
-        )
-      }) {
+      match file
+        .read_exact_at((index + 1) * STRIDE, &mut bytes)
+        .map_err(|error: io::Error| err_transaction_cursor_slot_offset(p!(KQuluPYCae), error, index, (index + 1) * STRIDE))
+      {
         Ok(()) => (),
         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => continue,
         Err(error) => return Err(error),
@@ -132,20 +127,11 @@ impl TransactionCursor {
     file
       .write_all_at((1 + self.generation % 2) * STRIDE, bytemuck::bytes_of(&record))
       .map_err(|error: io::Error| {
-        db7_err::with_parameters(
-          db7_err::with_place(p!(oZMMa9P0k4), error),
-          [
-            db7_err::ErrorParameter::Unsigned { name: "generation", value: self.generation },
-            db7_err::ErrorParameter::Unsigned { name: "offset", value: (1 + self.generation % 2) * STRIDE },
-          ],
-        )
+        err_transaction_cursor_generation_offset(p!(oZMMa9P0k4), error, self.generation, (1 + self.generation % 2) * STRIDE)
       })?;
-    file.sync_all().map_err(|error: io::Error| {
-      db7_err::with_parameter(
-        db7_err::with_place(p!(lfJ5YDUfk8), error),
-        db7_err::ErrorParameter::Unsigned { name: "generation", value: self.generation },
-      )
-    })
+    file
+      .sync_all()
+      .map_err(|error: io::Error| err_transaction_cursor_generation(p!(lfJ5YDUfk8), error, self.generation))
   }
 }
 

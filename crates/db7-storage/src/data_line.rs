@@ -2,7 +2,14 @@
 //!
 //! Управляет метаданными, монопольным открытием, выделением сегментов и восстановлением списков свободных сегментов.
 
-use db7_err::p;
+use db7_err::{
+  err_allocated_free_segment, err_data_line_length, err_data_line_offset_size, err_data_line_segment_set_index,
+  err_data_line_segment_set_index_offset, err_data_line_segment_set_index_offset_head, err_file_length_overflow,
+  err_invalid_data_line_byte_order, err_invalid_data_line_metadata_length, err_invalid_line_meta,
+  err_invalid_or_duplicate_segment_file_prefix, err_line_needs_recovery, err_line_outside_database, err_line_outside_database_2,
+  err_segment_exceeds_cache_capacity_2, err_segment_files_already_exist, err_segment_index_exhausted, err_segment_index_out_of_range,
+  err_segment_not_empty, err_unexpected_segment_file_length_before_extension, err_unknown_segment_set, err_with_path, p,
+};
 
 use std::{
   io,
@@ -19,7 +26,7 @@ use db7_segment_cache_mirror::{Pin, SegmentCacheMirror, SegmentKey};
 use crate::{
   DataLineId, DataLineLayout, DataLineMeta, LineOptions, Segment, SegmentHeader_DATA, SegmentIndex, SegmentState,
   free_list::{self, SetState},
-  segment::{self, HEADER_FIELDS, NO_SEGMENT, bad_input, decode_index, encode_index, index_width, invalid},
+  segment::{self, HEADER_FIELDS, NO_SEGMENT, decode_index, encode_index, index_width},
 };
 
 /// Размер общего префикса метаданных линии в байтах.
@@ -124,16 +131,8 @@ impl DataLineMeta {
       struct_type: record.struct_type,
       segment_size_bytes: record.segment_size_bytes,
       segment_count_on_file: record.segment_count_on_file,
-      data_byte_order: ByteOrder::from_code(record.data_byte_order).ok_or_else(|| {
-        db7_err::with_parameter(
-          invalid(
-            p!(lggjX3VKWq),
-            db7_err::ErrorCode::InvalidDataLineByteOrder,
-            "invalid data line byte order",
-          ),
-          db7_err::ErrorParameter::Unsigned { name: "byte_order", value: record.data_byte_order.into() },
-        )
-      })?,
+      data_byte_order: ByteOrder::from_code(record.data_byte_order)
+        .ok_or_else(|| err_invalid_data_line_byte_order(p!(lggjX3VKWq), record.data_byte_order.into()))?,
       segment_header_size_bytes: record.segment_header_size_bytes,
     })
   }
@@ -150,32 +149,12 @@ impl DataLineMeta {
       || header < HEADER_FIELDS + index_width(size)
       || header >= size
     {
-      return Err(db7_err::with_parameters(
-        invalid(
-          p!(PZxGFUKKW7),
-          db7_err::ErrorCode::InvalidDataLineMetadata,
-          "invalid data line metadata",
-        ),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "struct_type", value: self.struct_type.into() },
-          db7_err::ErrorParameter::Unsigned { name: "segment_size", value: size as u64 },
-          db7_err::ErrorParameter::Unsigned { name: "header_size", value: header as u64 },
-          db7_err::ErrorParameter::Unsigned { name: "segments_per_file", value: self.segment_count_on_file.into() },
-        ],
-      ));
+      let struct_type: u64 = self.struct_type.into();
+      let segments: u64 = self.segment_count_on_file.into();
+      return Err(err_invalid_line_meta(p!(PZxGFUKKW7), struct_type, size as u64, header as u64, segments));
     }
     if size > capacity {
-      return Err(db7_err::with_parameters(
-        bad_input(
-          p!(qQYsJxLf1z),
-          db7_err::ErrorCode::SegmentExceedsCacheCapacity,
-          "segment exceeds cache capacity",
-        ),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "segment_size", value: size as u64 },
-          db7_err::ErrorParameter::Unsigned { name: "cache_limit", value: capacity as u64 },
-        ],
-      ));
+      return Err(err_segment_exceeds_cache_capacity_2(p!(qQYsJxLf1z), size as u64, capacity as u64));
     }
     Ok(())
   }
@@ -216,61 +195,38 @@ impl<L: DataLineLayout> DataLine<L> {
     let (directory, lease): (PathBuf, Box<dyn StorageFile>) = blocking::unblock(move || {
       let directory: PathBuf = file_system
         .canonicalize_directory(&directory)
-        .map_err(|error: io::Error| db7_err::with_path(p!(AZw8lKR8Vo), error, &directory))?;
+        .map_err(|error: io::Error| err_with_path(p!(AZw8lKR8Vo), error, &directory))?;
       let relative_directory: &Path = directory
         .strip_prefix(&database_root)
         .map_err(|error: std::path::StripPrefixError| {
-          db7_err::with_parameters(
-            db7_err::reclassify(
-              p!(DbG8AT1LGy),
-              db7_err::ErrorCode::DataLineDirectoryMustBeInsideTheDatabaseRoot,
-              io::ErrorKind::InvalidInput,
-              "data line directory must be inside the database root",
-              io::Error::new(io::ErrorKind::InvalidInput, error),
-            ),
-            [
-              db7_err::ErrorParameter::Path { name: "path", value: directory.clone() },
-              db7_err::ErrorParameter::Path { name: "database_root", value: database_root.clone() },
-            ],
-          )
+          let source: io::Error = io::Error::new(io::ErrorKind::InvalidInput, error);
+          err_line_outside_database_2(p!(DbG8AT1LGy), source, directory.clone(), database_root.clone())
         })?;
       validate_layout::<L>(id)?;
       for &set in L::SEGMENT_SETS {
         if !free_list::file_indices(file_system.as_ref(), &directory, &L::file_prefix(id, set))?.is_empty() {
-          return Err(db7_err::with_parameters(
-            db7_err::new(
-              p!(fzAFxg6oiV),
-              db7_err::ErrorCode::SegmentFilesAlreadyExist,
-              io::ErrorKind::AlreadyExists,
-              "segment files already exist",
-            ),
-            [
-              db7_err::ErrorParameter::Path { name: "directory", value: directory.clone() },
-              db7_err::ErrorParameter::Unsigned { name: "data_line_id", value: id.get().into() },
-              db7_err::ErrorParameter::Text { name: "prefix", value: L::file_prefix(id, set) },
-            ],
-          ));
+          return Err(err_segment_files_already_exist(p!(fzAFxg6oiV), directory.clone(), id.get().into(), L::file_prefix(id, set)));
         }
       }
       let metadata_path: PathBuf = directory.join(format!("{id}.meta"));
       let file: Box<dyn StorageFile> = file_system
         .open(&metadata_path, FileMode::CreateNew)
-        .map_err(|error: io::Error| db7_err::with_path(p!(pOK8JYgrak), error, &metadata_path))?;
+        .map_err(|error: io::Error| err_with_path(p!(pOK8JYgrak), error, &metadata_path))?;
       file
         .try_lock()
-        .map_err(|error: io::Error| db7_err::with_path(p!(mBQQyymXEu), error, &metadata_path))?;
+        .map_err(|error: io::Error| err_with_path(p!(mBQQyymXEu), error, &metadata_path))?;
       file
         .write_all_at(0, &meta.encode())
-        .map_err(|error: io::Error| db7_err::with_path(p!(JjuQ7RFVaT), error, &metadata_path))?;
+        .map_err(|error: io::Error| err_with_path(p!(JjuQ7RFVaT), error, &metadata_path))?;
       for position in 0..L::SEGMENT_SETS.len() {
         write_head_bytes(file.as_ref(), position, None).map_err(|error: io::Error| line_error(error, &metadata_path, id))?;
       }
       file
         .sync_all()
-        .map_err(|error: io::Error| db7_err::with_path(p!(PNmQ5YREoF), error, &metadata_path))?;
+        .map_err(|error: io::Error| err_with_path(p!(PNmQ5YREoF), error, &metadata_path))?;
       file_system
         .sync_directory(&directory)
-        .map_err(|error: io::Error| db7_err::with_path(p!(SU8WuAPlkm), error, &directory))?;
+        .map_err(|error: io::Error| err_with_path(p!(SU8WuAPlkm), error, &directory))?;
       Ok::<_, io::Error>((relative_directory.to_path_buf(), file))
     })
     .await?;
@@ -289,54 +245,32 @@ impl<L: DataLineLayout> DataLine<L> {
     let (directory, lease, meta): (PathBuf, Box<dyn StorageFile>, DataLineMeta) = blocking::unblock(move || {
       let directory: PathBuf = file_system
         .canonicalize_directory(&directory)
-        .map_err(|error: io::Error| db7_err::with_path(p!(SB9lsnhVdw), error, &directory))?;
+        .map_err(|error: io::Error| err_with_path(p!(SB9lsnhVdw), error, &directory))?;
       let relative_directory: &Path = directory
         .strip_prefix(&database_root)
         .map_err(|error: std::path::StripPrefixError| {
-          db7_err::with_parameters(
-            db7_err::reclassify(
-              p!(WuZiM7lEHs),
-              db7_err::ErrorCode::DataLineDirectoryMustBeInsideTheDatabaseRoot,
-              io::ErrorKind::InvalidInput,
-              "data line directory must be inside the database root",
-              io::Error::new(io::ErrorKind::InvalidInput, error),
-            ),
-            [
-              db7_err::ErrorParameter::Path { name: "path", value: directory.clone() },
-              db7_err::ErrorParameter::Path { name: "database_root", value: database_root.clone() },
-            ],
-          )
+          let source: io::Error = io::Error::new(io::ErrorKind::InvalidInput, error);
+          err_line_outside_database(p!(WuZiM7lEHs), source, directory.clone(), database_root.clone())
         })?;
       validate_layout::<L>(id)?;
       let metadata_path: PathBuf = directory.join(format!("{id}.meta"));
       let file: Box<dyn StorageFile> = file_system
         .open(&metadata_path, FileMode::ReadWrite)
-        .map_err(|error: io::Error| db7_err::with_path(p!(NWcZk0jjfH), error, &metadata_path))?;
+        .map_err(|error: io::Error| err_with_path(p!(NWcZk0jjfH), error, &metadata_path))?;
       file
         .try_lock()
-        .map_err(|error: io::Error| db7_err::with_path(p!(HtknafVVUk), error, &metadata_path))?;
+        .map_err(|error: io::Error| err_with_path(p!(HtknafVVUk), error, &metadata_path))?;
       let expected: u64 = (META_PREFIX_BYTES + HEAD_BYTES * L::SEGMENT_SETS.len()) as u64;
       let actual: u64 = file
         .size_bytes()
-        .map_err(|error: io::Error| db7_err::with_path(p!(cpgpQw7cr4), error, &metadata_path))?;
+        .map_err(|error: io::Error| err_with_path(p!(cpgpQw7cr4), error, &metadata_path))?;
       if actual != expected {
-        return Err(db7_err::with_parameters(
-          invalid(
-            p!(g03GQdnZsx),
-            db7_err::ErrorCode::InvalidDataLineMetadataLength,
-            "invalid data line metadata length",
-          ),
-          [
-            db7_err::ErrorParameter::Path { name: "path", value: directory.join(format!("{id}.meta")) },
-            db7_err::ErrorParameter::Unsigned { name: "actual_size", value: actual },
-            db7_err::ErrorParameter::Unsigned { name: "expected_size", value: expected },
-          ],
-        ));
+        return Err(err_invalid_data_line_metadata_length(p!(g03GQdnZsx), directory.join(format!("{id}.meta")), actual, expected));
       }
       let mut bytes: [u8; META_PREFIX_BYTES] = [0; META_PREFIX_BYTES];
       file
         .read_exact_at(0, &mut bytes)
-        .map_err(|error: io::Error| db7_err::with_path(p!(xsC9AIMiej), error, &metadata_path))?;
+        .map_err(|error: io::Error| err_with_path(p!(xsC9AIMiej), error, &metadata_path))?;
       let meta: DataLineMeta = DataLineMeta::decode(bytes).map_err(|error: io::Error| line_error(error, &metadata_path, id))?;
       Ok::<_, io::Error>((relative_directory.to_path_buf(), file, meta))
     })
@@ -463,18 +397,7 @@ impl<L: DataLineLayout> DataLine<L> {
     if let Some(index) = self.sets[position].head {
       let pin: Pin = self.pin(position, index).await?;
       let SegmentState::Free { next_free_segment }: SegmentState = self.header(&pin).await?.state else {
-        return Err(db7_err::with_parameters(
-          invalid(
-            p!(mojhJpZr8W),
-            db7_err::ErrorCode::FreeListPointsToAnAllocatedSegment,
-            "free list points to an allocated segment",
-          ),
-          [
-            db7_err::ErrorParameter::Unsigned { name: "data_line_id", value: self.id.get().into() },
-            db7_err::ErrorParameter::Unsigned { name: "segment_index", value: index.0 },
-            db7_err::ErrorParameter::Text { name: "prefix", value: L::file_prefix(self.id, set) },
-          ],
-        ));
+        return Err(err_allocated_free_segment(p!(mojhJpZr8W), self.id.get().into(), index.0, L::file_prefix(self.id, set)));
       };
       self.recovery_needed = true;
       self.write_header(pin, allocated).await?;
@@ -485,10 +408,7 @@ impl<L: DataLineLayout> DataLine<L> {
 
     let index: SegmentIndex = SegmentIndex(self.sets[position].count);
     if index.0 == NO_SEGMENT {
-      return Err(db7_err::with_parameter(
-        bad_input(p!(aWowrb2xNU), db7_err::ErrorCode::SegmentIndexExhausted, "segment index exhausted"),
-        db7_err::ErrorParameter::Unsigned { name: "segment_index", value: index.0 },
-      ));
+      return Err(err_segment_index_exhausted(p!(aWowrb2xNU), index.0));
     }
     let key: SegmentKey = self.key(position, index);
     let path: PathBuf = self.cache.database_root().join(&key.path);
@@ -501,56 +421,30 @@ impl<L: DataLineLayout> DataLine<L> {
       .disk(move |_: &dyn StorageFile| {
         let file: Box<dyn StorageFile> = file_system
           .open(&path, FileMode::CreateIfMissing)
-          .map_err(|error: io::Error| db7_err::with_path(p!(PhMTUiVmhM), error, &path))?;
+          .map_err(|error: io::Error| err_with_path(p!(PhMTUiVmhM), error, &path))?;
         let actual: u64 = file
           .size_bytes()
-          .map_err(|error: io::Error| db7_err::with_path(p!(ZTgh5cDXQC), error, &path))?;
+          .map_err(|error: io::Error| err_with_path(p!(ZTgh5cDXQC), error, &path))?;
         if actual != key.offset {
-          return Err(db7_err::with_parameters(
-            invalid(
-              p!(g2BuvcYp7H),
-              db7_err::ErrorCode::UnexpectedSegmentFileLengthBeforeExtension,
-              "unexpected segment file length before extension",
-            ),
-            [
-              db7_err::ErrorParameter::Path { name: "path", value: path.clone() },
-              db7_err::ErrorParameter::Unsigned { name: "actual_size", value: actual },
-              db7_err::ErrorParameter::Unsigned { name: "expected_size", value: key.offset },
-            ],
-          ));
+          return Err(err_unexpected_segment_file_length_before_extension(p!(g2BuvcYp7H), path.clone(), actual, key.offset));
         }
-        let end: u64 = key.offset.checked_add(size as u64).ok_or_else(|| {
-          db7_err::with_parameters(
-            invalid(p!(AAQjfwLhB5), db7_err::ErrorCode::FileLengthOverflow, "file length overflow"),
-            [
-              db7_err::ErrorParameter::Path { name: "path", value: path.clone() },
-              db7_err::ErrorParameter::Unsigned { name: "offset", value: key.offset },
-              db7_err::ErrorParameter::Unsigned { name: "segment_size", value: size as u64 },
-            ],
-          )
-        })?;
-        file.write_all_at(key.offset, &header).map_err(|error: io::Error| {
-          db7_err::with_parameters(
-            db7_err::with_path(p!(lCQZc5E2Gg), error, &path),
-            [
-              db7_err::ErrorParameter::Unsigned { name: "offset", value: key.offset },
-              db7_err::ErrorParameter::Unsigned { name: "size", value: header.len() as u64 },
-            ],
-          )
-        })?;
-        file.set_len(end).map_err(|error: io::Error| {
-          db7_err::with_parameter(
-            db7_err::with_path(p!(Xm066oxg7V), error, &path),
-            db7_err::ErrorParameter::Unsigned { name: "length", value: end },
-          )
-        })?;
+        let end: u64 = key
+          .offset
+          .checked_add(size as u64)
+          .ok_or_else(|| err_file_length_overflow(p!(AAQjfwLhB5), path.clone(), key.offset, size as u64))?;
+        file
+          .write_all_at(key.offset, &header)
+          .map_err(|error: io::Error| err_data_line_offset_size(p!(lCQZc5E2Gg), error, &path, key.offset, header.len() as u64))?;
+        file
+          .set_len(end)
+          .map_err(|error: io::Error| err_data_line_length(p!(Xm066oxg7V), error, &path, end))?;
         file
           .sync_all()
-          .map_err(|error: io::Error| db7_err::with_path(p!(j0MwEgs6S1), error, &path))?;
+          .map_err(|error: io::Error| err_with_path(p!(j0MwEgs6S1), error, &path))?;
         if key.offset == 0 {
           file_system
             .sync_directory(path.parent().expect("segment file parent"))
-            .map_err(|error: io::Error| db7_err::with_path(p!(sOqbl7pZm6), error, path.parent().expect("segment file parent")))?;
+            .map_err(|error: io::Error| err_with_path(p!(sOqbl7pZm6), error, path.parent().expect("segment file parent")))?;
         }
         Ok(())
       })
@@ -571,19 +465,10 @@ impl<L: DataLineLayout> DataLine<L> {
     let pin: Pin = self.pin(position, index).await?;
     let header: SegmentHeader_DATA = self.header(&pin).await?;
     if header.state != SegmentState::Allocated || header.tuple_count != 0 {
-      return Err(db7_err::with_parameters(
-        bad_input(
-          p!(RUkdSPdB7A),
-          db7_err::ErrorCode::OnlyAllocatedEmptySegmentCanBeReleased,
-          "only an allocated empty segment can be released",
-        ),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "data_line_id", value: self.id.get().into() },
-          db7_err::ErrorParameter::Unsigned { name: "segment_index", value: index.0 },
-          db7_err::ErrorParameter::Unsigned { name: "tuple_count", value: header.tuple_count.into() },
-          db7_err::ErrorParameter::Text { name: "segment_state", value: format!("{:?}", header.state) },
-        ],
-      ));
+      let table_id: u64 = self.id.get().into();
+      let tuple_count: u64 = header.tuple_count.into();
+      let state: String = format!("{:?}", header.state);
+      return Err(err_segment_not_empty(p!(RUkdSPdB7A), table_id, index.0, tuple_count, state));
     }
     let free: SegmentHeader_DATA =
       SegmentHeader_DATA { state: SegmentState::Free { next_free_segment: self.sets[position].head }, tuple_count: 0 };
@@ -618,13 +503,7 @@ impl<L: DataLineLayout> DataLine<L> {
         for (position, &set) in L::SEGMENT_SETS.iter().enumerate() {
           let mut bytes: [u8; HEAD_BYTES] = [0; HEAD_BYTES];
           file.read_exact_at(head_offset(position), &mut bytes).map_err(|error: io::Error| {
-            db7_err::with_parameters(
-              db7_err::with_place(p!(LRES1tDzsN), error),
-              [
-                db7_err::ErrorParameter::Unsigned { name: "segment_set_index", value: position as u64 },
-                db7_err::ErrorParameter::Unsigned { name: "offset", value: head_offset(position) },
-              ],
-            )
+            err_data_line_segment_set_index_offset(p!(LRES1tDzsN), error, position as u64, head_offset(position))
           })?;
           let head: Option<SegmentIndex> = decode_index(u64::from_le(bytemuck::cast(bytes)));
           let state: SetState = free_list::scan(file_system.as_ref(), &directory, &L::file_prefix(id, set), meta, head)?;
@@ -644,17 +523,7 @@ impl<L: DataLineLayout> DataLine<L> {
   fn ensure_ready(&self) -> io::Result<()> {
     //
     if self.recovery_needed {
-      return Err(db7_err::with_parameters(
-        db7_err::other(
-          p!(BU0prk1RAz),
-          db7_err::ErrorCode::DataLineRequiresRecoveryAfterAnInterruptedUpdate,
-          "data line requires recovery after an interrupted update",
-        ),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "data_line_id", value: self.id.get().into() },
-          db7_err::ErrorParameter::Path { name: "directory", value: self.cache.database_root().join(&self.directory) },
-        ],
-      ));
+      return Err(err_line_needs_recovery(p!(BU0prk1RAz), self.id.get().into(), self.cache.database_root().join(&self.directory)));
     }
     Ok(())
   }
@@ -672,12 +541,7 @@ impl<L: DataLineLayout> DataLine<L> {
     L::SEGMENT_SETS
       .iter()
       .position(|&entry: &L::SegmentSet| entry == set)
-      .ok_or_else(|| {
-        db7_err::with_parameter(
-          bad_input(p!(n9FXeqEmoq), db7_err::ErrorCode::UnknownSegmentSet, "unknown segment set"),
-          db7_err::ErrorParameter::Unsigned { name: "data_line_id", value: self.id.get().into() },
-        )
-      })
+      .ok_or_else(|| err_unknown_segment_set(p!(n9FXeqEmoq), self.id.get().into()))
   }
 
   fn segment_size(&self) -> usize {
@@ -704,17 +568,7 @@ impl<L: DataLineLayout> DataLine<L> {
   async fn pin(&self, position: usize, index: SegmentIndex) -> io::Result<Pin> {
     //
     if index.0 >= self.sets[position].count {
-      return Err(db7_err::with_parameter(
-        db7_err::with_parameter(
-          bad_input(
-            p!(nDO413eUR7),
-            db7_err::ErrorCode::SegmentIndexOutOfRange,
-            "segment index out of range",
-          ),
-          db7_err::ErrorParameter::Unsigned { name: "segment_index", value: index.0 },
-        ),
-        db7_err::ErrorParameter::Unsigned { name: "segment_count", value: self.sets[position].count },
-      ));
+      return Err(err_segment_index_out_of_range(p!(nDO413eUR7), index.0, self.sets[position].count));
     }
     self.cache.get(&self.key(position, index), self.segment_size(), &self.lease).await
   }
@@ -784,12 +638,9 @@ fn line_error(error: io::Error, path: &Path, id: DataLineId) -> io::Error {
 fn write_head(file: &dyn StorageFile, position: usize, head: Option<SegmentIndex>) -> io::Result<()> {
   //
   write_head_bytes(file, position, head)?;
-  file.sync_data().map_err(|error: io::Error| {
-    db7_err::with_parameter(
-      db7_err::with_place(p!(h5rD2Y0P5x), error),
-      db7_err::ErrorParameter::Unsigned { name: "segment_set_index", value: position as u64 },
-    )
-  })
+  file
+    .sync_data()
+    .map_err(|error: io::Error| err_data_line_segment_set_index(p!(h5rD2Y0P5x), error, position as u64))
 }
 
 fn write_head_bytes(file: &dyn StorageFile, position: usize, head: Option<SegmentIndex>) -> io::Result<()> {
@@ -797,14 +648,7 @@ fn write_head_bytes(file: &dyn StorageFile, position: usize, head: Option<Segmen
   file
     .write_all_at(head_offset(position), bytemuck::bytes_of(&encode_index(head).to_le()))
     .map_err(|error: io::Error| {
-      db7_err::with_parameters(
-        db7_err::with_place(p!(WGlBiNJFTK), error),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "segment_set_index", value: position as u64 },
-          db7_err::ErrorParameter::Unsigned { name: "offset", value: head_offset(position) },
-          db7_err::ErrorParameter::Unsigned { name: "head", value: encode_index(head) },
-        ],
-      )
+      err_data_line_segment_set_index_offset_head(p!(WGlBiNJFTK), error, position as u64, head_offset(position), encode_index(head))
     })
 }
 
@@ -820,17 +664,7 @@ fn validate_layout<L: DataLineLayout>(id: DataLineId) -> io::Result<()> {
         .all(|byte: u8| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
       || prefixes.contains(&prefix)
     {
-      return Err(db7_err::with_parameters(
-        bad_input(
-          p!(Wj3EUBQeoU),
-          db7_err::ErrorCode::InvalidOrDuplicateSegmentFilePrefix,
-          "invalid or duplicate segment file prefix",
-        ),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "data_line_id", value: id.get().into() },
-          db7_err::ErrorParameter::Text { name: "prefix", value: prefix },
-        ],
-      ));
+      return Err(err_invalid_or_duplicate_segment_file_prefix(p!(Wj3EUBQeoU), id.get().into(), prefix));
     }
     prefixes.push(prefix);
   }

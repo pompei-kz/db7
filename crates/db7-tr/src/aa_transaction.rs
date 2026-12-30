@@ -2,7 +2,7 @@
 //!
 //! Различает короткий адрес слота и полный идентификатор, содержащий эпоху выдачи.
 
-use db7_err::p;
+use db7_err::{err_invalid_tr_segment, err_transaction_id_outside_rollover_zones, p};
 
 use std::{cmp::Ordering, io, num::NonZeroU32};
 
@@ -60,18 +60,7 @@ impl TransactionShortId {
     //
     if overlapping {
       if !(self.is_low() || self.is_high()) || !(other.is_low() || other.is_high()) {
-        return Err(db7_err::with_parameters(
-          db7_err::new(
-            p!(T5K9qx3VTv),
-            db7_err::ErrorCode::TransactionIdOutsideRolloverZones,
-            io::ErrorKind::InvalidData,
-            "transaction ID outside rollover zones",
-          ),
-          [
-            db7_err::ErrorParameter::Unsigned { name: "transaction_id", value: self.get().into() },
-            db7_err::ErrorParameter::Unsigned { name: "other_transaction_id", value: other.get().into() },
-          ],
-        ));
+        return Err(err_transaction_id_outside_rollover_zones(p!(T5K9qx3VTv), self.get().into(), other.get().into()));
       }
       if self.is_high() != other.is_high() {
         return Ok(other.is_high().cmp(&self.is_high()));
@@ -152,19 +141,9 @@ impl TransactionOptions {
       || self.segment_count_in_file == 0
       || self.segment_size_bytes as usize > memory_limit
     {
-      return Err(db7_err::with_parameters(
-        db7_err::new(
-          p!(aqOacZH6uJ),
-          db7_err::ErrorCode::InvalidTransactionSegmentGeometry,
-          io::ErrorKind::InvalidInput,
-          "invalid transaction segment geometry",
-        ),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "segment_size", value: self.segment_size_bytes.into() },
-          db7_err::ErrorParameter::Unsigned { name: "segments_per_file", value: self.segment_count_in_file.into() },
-          db7_err::ErrorParameter::Unsigned { name: "memory_limit", value: memory_limit as u64 },
-        ],
-      ));
+      let segment_size: u64 = self.segment_size_bytes.into();
+      let segments_per_file: u64 = self.segment_count_in_file.into();
+      return Err(err_invalid_tr_segment(p!(aqOacZH6uJ), segment_size, segments_per_file, memory_limit as u64));
     }
     Ok(())
   }

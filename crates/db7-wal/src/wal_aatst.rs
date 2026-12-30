@@ -137,10 +137,11 @@ async fn checkpoint__publishes_redo_only_after_successful_flush() -> io::Result<
 
   let error: io::Error = failed.unwrap_err();
   assert_eq!(error.kind(), io::ErrorKind::Other);
-  assert!(error.to_string().starts_with(&format!(
-    "q9wTC4xyF2 :: [{}] metadata flush failed",
-    db7_err::ErrorCode::ExternalIo.number()
-  )));
+  assert!(
+    error
+      .to_string()
+      .starts_with(&format!("q9wTC4xyF2 :: [{}] metadata flush failed", db7_err::ErrorCode::ExternalIo.number()))
+  );
   let detail: &db7_err::DbError = db7_err::find_db_error(&error).unwrap();
   assert!(
     detail
@@ -310,10 +311,7 @@ async fn uses_database_prefix_for_wal_files() -> io::Result<()> {
   //
   //
 
-  assert_eq!(
-    record.map(|(record, _): (WalRecord, WalRecordRef_DATA)| record),
-    Some(WalRecord::DemoBytes(vec![1]))
-  );
+  assert_eq!(record.map(|(record, _): (WalRecord, WalRecordRef_DATA)| record), Some(WalRecord::DemoBytes(vec![1])));
   assert!(fs.read(fs.directory().join("журнал.meta")).is_ok());
   assert!(fs.read(fs.directory().join("журнал.0")).is_ok());
   Ok(())

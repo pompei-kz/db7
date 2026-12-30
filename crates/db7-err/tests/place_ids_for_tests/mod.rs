@@ -36,18 +36,9 @@ pub fn collect_tokens(tokens: TokenStream, path: &Path, ids: &mut HashMap<String
       && bang.as_char() == '!'
     {
       let id: String = arguments.stream().to_string();
-      assert!(
-        id.len() == 10 && id.bytes().all(|byte: u8| byte.is_ascii_alphanumeric()),
-        "invalid PlaceId {id} in {}",
-        path.display()
-      );
+      assert!(id.len() == 10 && id.bytes().all(|byte: u8| byte.is_ascii_alphanumeric()), "invalid PlaceId {id} in {}", path.display());
       let previous: Option<PathBuf> = ids.insert(id.clone(), path.to_path_buf());
-      assert!(
-        previous.is_none(),
-        "duplicate PlaceId {id} in {} and {}",
-        previous.unwrap().display(),
-        path.display()
-      );
+      assert!(previous.is_none(), "duplicate PlaceId {id} in {} and {}", previous.unwrap().display(), path.display());
       index += 3;
       continue;
     }

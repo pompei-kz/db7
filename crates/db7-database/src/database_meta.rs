@@ -2,7 +2,10 @@
 //!
 //! Хранит настроенные имена наборов WAL и транзакций в двух фиксированных полях UTF-8.
 
-use db7_err::p;
+use db7_err::{
+  err_database_file_prefixes_collide, err_database_meta_path, err_database_meta_path_2, err_invalid_database_file_prefix,
+  err_invalid_database_metadata, err_invalid_database_metadata_2, err_metadata_prefix_exceeds15_utf8_bytes, err_with_path, p,
+};
 
 use std::{io, path::Path};
 
@@ -55,32 +58,13 @@ impl DatabaseFilePrefixes {
     for prefix in [&self.transaction_prefix, &self.wal_prefix] {
       validate_file_prefix(prefix)?;
       if prefix.len() >= FIELD_BYTES {
-        return Err(db7_err::with_parameter(
-          db7_err::new(
-            p!(uAPUGnORrX),
-            db7_err::ErrorCode::MetadataPrefixExceeds15Utf8Bytes,
-            io::ErrorKind::InvalidInput,
-            "metadata prefix exceeds 15 UTF-8 bytes",
-          ),
-          db7_err::ErrorParameter::Text { name: "prefix", value: prefix.clone() },
-        ));
+        return Err(err_metadata_prefix_exceeds15_utf8_bytes(p!(uAPUGnORrX), prefix.clone()));
       }
     }
     let transaction: String = self.transaction_prefix.to_lowercase();
     let wal: String = self.wal_prefix.to_lowercase();
     if transaction == wal || transaction == "db" || wal == "db" {
-      return Err(db7_err::with_parameter(
-        db7_err::with_parameter(
-          db7_err::new(
-            p!(SOAl0dzB98),
-            db7_err::ErrorCode::DatabaseFilePrefixesCollide,
-            io::ErrorKind::InvalidInput,
-            "database file prefixes collide",
-          ),
-          db7_err::ErrorParameter::Text { name: "transaction_prefix", value: self.transaction_prefix.clone() },
-        ),
-        db7_err::ErrorParameter::Text { name: "wal_prefix", value: self.wal_prefix.clone() },
-      ));
+      return Err(err_database_file_prefixes_collide(p!(SOAl0dzB98), self.transaction_prefix.clone(), self.wal_prefix.clone()));
     }
     Ok(())
   }
@@ -94,15 +78,7 @@ pub fn validate_file_prefix(prefix: &str) -> io::Result<()> {
       .chars()
       .all(|character: char| character.is_alphanumeric() || matches!(character, '_' | '-'))
   {
-    return Err(db7_err::with_parameter(
-      db7_err::new(
-        p!(XJIr2i4UGW),
-        db7_err::ErrorCode::InvalidDatabaseFilePrefix,
-        io::ErrorKind::InvalidInput,
-        "invalid database file prefix",
-      ),
-      db7_err::ErrorParameter::Text { name: "prefix", value: prefix.to_owned() },
-    ));
+    return Err(err_invalid_database_file_prefix(p!(XJIr2i4UGW), prefix.to_owned()));
   }
   Ok(())
 }
@@ -118,15 +94,15 @@ pub(crate) fn write(root: &Path, fs: &dyn FileSystem, prefixes: &DatabaseFilePre
   let metadata_path: std::path::PathBuf = root.join("db.meta");
   let file: Box<dyn StorageFile> = fs
     .open(&metadata_path, FileMode::CreateNew)
-    .map_err(|error: io::Error| db7_err::with_path(p!(YT6BBmfTVu), error, &metadata_path))?;
+    .map_err(|error: io::Error| err_with_path(p!(YT6BBmfTVu), error, &metadata_path))?;
   file
     .write_all_at(0, bytemuck::bytes_of(&record))
-    .map_err(|error: io::Error| db7_err::with_path(p!(CblFmt165A), error, &metadata_path))?;
+    .map_err(|error: io::Error| err_with_path(p!(CblFmt165A), error, &metadata_path))?;
   file
     .sync_all()
-    .map_err(|error: io::Error| db7_err::with_path(p!(nuIr1TWeQf), error, &metadata_path))?;
+    .map_err(|error: io::Error| err_with_path(p!(nuIr1TWeQf), error, &metadata_path))?;
   fs.sync_directory(root)
-    .map_err(|error: io::Error| db7_err::with_path(p!(N5XYxQofTJ), error, root))
+    .map_err(|error: io::Error| err_with_path(p!(N5XYxQofTJ), error, root))
 }
 
 pub(crate) fn read(root: &Path, fs: &dyn FileSystem) -> io::Result<DatabaseFilePrefixes> {
@@ -134,27 +110,21 @@ pub(crate) fn read(root: &Path, fs: &dyn FileSystem) -> io::Result<DatabaseFileP
   let metadata_path: std::path::PathBuf = root.join("db.meta");
   let file: Box<dyn StorageFile> = fs
     .open(&metadata_path, FileMode::Read)
-    .map_err(|error: io::Error| db7_err::with_path(p!(mrEponhAWr), error, &metadata_path))?;
+    .map_err(|error: io::Error| err_with_path(p!(mrEponhAWr), error, &metadata_path))?;
   let mut bytes: [u8; META_BYTES] = [0; META_BYTES];
   if file
     .size_bytes()
-    .map_err(|error: io::Error| db7_err::with_path(p!(LFt6jq1ZES), error, &metadata_path))?
+    .map_err(|error: io::Error| err_with_path(p!(LFt6jq1ZES), error, &metadata_path))?
     < META_BYTES as u64
   {
-    return Err(db7_err::with_parameter(
-      invalid(p!(KO0o6OmFKg)),
-      db7_err::ErrorParameter::Path { name: "path", value: metadata_path },
-    ));
+    return Err(err_database_meta_path_2(p!(KO0o6OmFKg), metadata_path));
   }
   file
     .read_exact_at(0, &mut bytes)
-    .map_err(|error: io::Error| db7_err::with_path(p!(jbF3JQ3XE7), error, &metadata_path))?;
+    .map_err(|error: io::Error| err_with_path(p!(jbF3JQ3XE7), error, &metadata_path))?;
   let record: DatabaseMetaRecord_DATA = bytemuck::pod_read_unaligned(&bytes);
   if &record.header != HEADER {
-    return Err(db7_err::with_parameter(
-      invalid(p!(RpAg6dRixs)),
-      db7_err::ErrorParameter::Path { name: "path", value: metadata_path },
-    ));
+    return Err(err_database_meta_path(p!(RpAg6dRixs), metadata_path));
   }
   let prefixes: DatabaseFilePrefixes = DatabaseFilePrefixes {
     transaction_prefix: decode(&record.transaction_prefix).map_err(|error: io::Error| {
@@ -164,18 +134,9 @@ pub(crate) fn read(root: &Path, fs: &dyn FileSystem) -> io::Result<DatabaseFileP
       db7_err::with_parameter(error, db7_err::ErrorParameter::Path { name: "path", value: metadata_path.clone() })
     })?,
   };
-  prefixes.validate().map_err(|error: io::Error| {
-    db7_err::with_parameter(
-      db7_err::reclassify(
-        p!(fknwtF6gzX),
-        db7_err::ErrorCode::InvalidDatabaseMetadata,
-        io::ErrorKind::InvalidData,
-        "invalid database metadata",
-        error,
-      ),
-      db7_err::ErrorParameter::Path { name: "path", value: metadata_path },
-    )
-  })?;
+  prefixes
+    .validate()
+    .map_err(|error: io::Error| err_invalid_database_metadata_2(p!(fknwtF6gzX), error, metadata_path))?;
   Ok(prefixes)
 }
 
@@ -191,24 +152,14 @@ fn decode(bytes: &[u8]) -> io::Result<String> {
   let end: usize = bytes
     .iter()
     .position(|&byte: &u8| byte == 0)
-    .ok_or_else(|| invalid(p!(uK29Qh7Rtf)))?;
+    .ok_or_else(|| err_invalid_database_metadata(p!(uK29Qh7Rtf)))?;
   if bytes[end..].iter().any(|&byte: &u8| byte != 0) {
-    return Err(invalid(p!(WWqNrLWYl5)));
+    return Err(err_invalid_database_metadata(p!(WWqNrLWYl5)));
   }
   Ok(
     std::str::from_utf8(&bytes[..end])
-      .map_err(|_: std::str::Utf8Error| invalid(p!(GMYpakK4AI)))?
+      .map_err(|_: std::str::Utf8Error| err_invalid_database_metadata(p!(GMYpakK4AI)))?
       .to_owned(),
-  )
-}
-
-fn invalid(place_id: db7_err::PlaceId) -> io::Error {
-  //
-  db7_err::new(
-    place_id,
-    db7_err::ErrorCode::InvalidDatabaseMetadata,
-    io::ErrorKind::InvalidData,
-    "invalid database metadata",
   )
 }
 

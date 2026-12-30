@@ -2,7 +2,12 @@
 //!
 //! Читает и кодирует схему и значения кортежей по единой раскладке. Поддерживает знаковые 32-битные числа и NULL.
 
-use db7_err::p;
+use db7_err::{
+  err_incomplete_schema_header, err_incomplete_tuple_null_bitmap, err_incomplete_tuple_offsets, err_invalid_schema_size,
+  err_invalid_tuple_field_length, err_invalid_tuple_field_offsets, err_invalid_tuple_flags, err_missing_tuple_flags,
+  err_too_many_table_columns, err_tuple_data_exceeds_u32, err_tuple_value_count_differs_from_schema,
+  err_unexpected_bytes_after_tuple_fields, err_unsupported_column_descriptor, p,
+};
 
 use std::io;
 
@@ -123,19 +128,9 @@ impl SchemaHeader_DATA {
 
   fn read(bytes: &[u8]) -> io::Result<(Self, &[u8])> {
     //
-    let (header, entries): (&[u8], &[u8]) = bytes.split_at_checked(size_of::<Self>()).ok_or_else(|| {
-      db7_err::with_parameters(
-        invalid(
-          p!(MvQL1bN9ZO),
-          db7_err::ErrorCode::IncompleteSchemaHeader,
-          "incomplete schema header",
-        ),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "actual_size", value: bytes.len() as u64 },
-          db7_err::ErrorParameter::Unsigned { name: "required_size", value: size_of::<Self>() as u64 },
-        ],
-      )
-    })?;
+    let (header, entries): (&[u8], &[u8]) = bytes
+      .split_at_checked(size_of::<Self>())
+      .ok_or_else(|| err_incomplete_schema_header(p!(MvQL1bN9ZO), bytes.len() as u64, size_of::<Self>() as u64))?;
     let disk: Self = bytemuck::pod_read_unaligned(header);
     Ok((disk.convert(), entries))
   }
@@ -173,15 +168,7 @@ impl ColumnDescriptor_DATA {
     if stored.type_code == int32.type_code && stored.type_params == int32.type_params {
       Ok(ColumnType::Int32)
     } else {
-      Err(db7_err::with_parameter(
-        db7_err::new(
-          p!(fJLVPAi3qN),
-          db7_err::ErrorCode::UnsupportedColumnDescriptor,
-          io::ErrorKind::Unsupported,
-          "unsupported column descriptor",
-        ),
-        db7_err::ErrorParameter::Unsigned { name: "type_code", value: stored.type_code.into() },
-      ))
+      Err(err_unsupported_column_descriptor(p!(fJLVPAi3qN), stored.type_code.into()))
     }
   }
 
@@ -194,47 +181,21 @@ impl ColumnDescriptor_DATA {
 impl TupleBodyHeader_DATA {
   fn read(bytes: &[u8], count: usize) -> io::Result<(Self, &[u8])> {
     //
-    let (&flags, remaining): (&u8, &[u8]) = bytes.split_first().ok_or_else(|| {
-      db7_err::with_parameter(
-        invalid(p!(ro79Zud4md), db7_err::ErrorCode::MissingTupleFlags, "missing tuple flags"),
-        db7_err::ErrorParameter::Unsigned { name: "actual_size", value: bytes.len() as u64 },
-      )
-    })?;
+    let (&flags, remaining): (&u8, &[u8]) = bytes
+      .split_first()
+      .ok_or_else(|| err_missing_tuple_flags(p!(ro79Zud4md), bytes.len() as u64))?;
     let flags: Tuple_FLAGS = Tuple_FLAGS::from_bits(flags);
     if flags.reserved() != 0 {
-      return Err(db7_err::with_parameter(
-        invalid(p!(icM3NUHAYX), db7_err::ErrorCode::InvalidTupleFlags, "invalid tuple flags"),
-        db7_err::ErrorParameter::Unsigned { name: "flags", value: flags.into_bits().into() },
-      ));
+      return Err(err_invalid_tuple_flags(p!(icM3NUHAYX), flags.into_bits().into()));
     }
 
     let bitmap_size: usize = if flags.has_null_bitmap() { count.div_ceil(8) } else { 0 };
-    let (bitmap, remaining): (&[u8], &[u8]) = remaining.split_at_checked(bitmap_size).ok_or_else(|| {
-      db7_err::with_parameters(
-        invalid(
-          p!(MfUhM5ZUBn),
-          db7_err::ErrorCode::IncompleteTupleNullBitmap,
-          "incomplete tuple null bitmap",
-        ),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "expected_size", value: bitmap_size as u64 },
-          db7_err::ErrorParameter::Unsigned { name: "actual_size", value: remaining.len() as u64 },
-        ],
-      )
-    })?;
-    let (offsets, data): (&[u8], &[u8]) = remaining.split_at_checked(count * 4).ok_or_else(|| {
-      db7_err::with_parameters(
-        invalid(
-          p!(MdZCi3Ut4q),
-          db7_err::ErrorCode::IncompleteTupleOffsets,
-          "incomplete tuple offsets",
-        ),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "expected_size", value: (count * 4) as u64 },
-          db7_err::ErrorParameter::Unsigned { name: "actual_size", value: remaining.len() as u64 },
-        ],
-      )
-    })?;
+    let (bitmap, remaining): (&[u8], &[u8]) = remaining
+      .split_at_checked(bitmap_size)
+      .ok_or_else(|| err_incomplete_tuple_null_bitmap(p!(MfUhM5ZUBn), bitmap_size as u64, remaining.len() as u64))?;
+    let (offsets, data): (&[u8], &[u8]) = remaining
+      .split_at_checked(count * 4)
+      .ok_or_else(|| err_incomplete_tuple_offsets(p!(MdZCi3Ut4q), (count * 4) as u64, remaining.len() as u64))?;
     let end_offsets: Vec<u32> = offsets
       .as_chunks::<4>()
       .0
@@ -282,19 +243,9 @@ impl TableSchema<'_> {
     let (header, entries): (SchemaHeader_DATA, &[u8]) = SchemaHeader_DATA::read(bytes)?;
     let size: usize = usize::from(ColumnDescriptor_DATA::SIZE_BYTES);
     if usize::from(header.entry_size_bytes) != size || entries.len() != usize::from(header.column_count) * size {
-      return Err(db7_err::with_parameters(
-        invalid(
-          p!(ZH84HC5JGa),
-          db7_err::ErrorCode::InvalidSchemaDescriptorSizeOrCount,
-          "invalid schema descriptor size or count",
-        ),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "entry_size", value: header.entry_size_bytes.into() },
-          db7_err::ErrorParameter::Unsigned { name: "expected_entry_size", value: size as u64 },
-          db7_err::ErrorParameter::Unsigned { name: "column_count", value: header.column_count.into() },
-          db7_err::ErrorParameter::Unsigned { name: "entries_size", value: entries.len() as u64 },
-        ],
-      ));
+      let entry_size: u64 = header.entry_size_bytes.into();
+      let columns: u64 = header.column_count.into();
+      return Err(err_invalid_schema_size(p!(ZH84HC5JGa), entry_size, size as u64, columns, entries.len() as u64));
     }
     entries.chunks_exact(size).map(ColumnDescriptor_DATA::read_type).collect()
   }
@@ -305,18 +256,7 @@ impl TableSchema<'_> {
     //
     let count: usize = usize::from(self.column_count()?);
     if count != values.len() {
-      return Err(db7_err::with_parameters(
-        db7_err::new(
-          p!(w1Tx177hl3),
-          db7_err::ErrorCode::TupleValueCountDiffersFromSchema,
-          io::ErrorKind::InvalidInput,
-          "tuple value count differs from schema",
-        ),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "expected_columns", value: count as u64 },
-          db7_err::ErrorParameter::Unsigned { name: "actual_values", value: values.len() as u64 },
-        ],
-      ));
+      return Err(err_tuple_value_count_differs_from_schema(p!(w1Tx177hl3), count as u64, values.len() as u64));
     }
 
     let mut header: TupleBodyHeader_DATA = TupleBodyHeader_DATA {
@@ -340,19 +280,7 @@ impl TableSchema<'_> {
         }
       }
       let end: u32 = u32::try_from(data.len()).map_err(|error: std::num::TryFromIntError| {
-        db7_err::with_parameters(
-          db7_err::reclassify(
-            p!(aOmOKhzUj6),
-            db7_err::ErrorCode::TupleDataExceedsU32,
-            io::ErrorKind::InvalidInput,
-            "tuple data exceeds u32",
-            io::Error::new(io::ErrorKind::InvalidInput, error),
-          ),
-          [
-            db7_err::ErrorParameter::Unsigned { name: "column_index", value: index as u64 },
-            db7_err::ErrorParameter::Unsigned { name: "data_size", value: data.len() as u64 },
-          ],
-        )
+        err_tuple_data_exceeds_u32(p!(aOmOKhzUj6), io::Error::new(io::ErrorKind::InvalidInput, error), index as u64, data.len() as u64)
       })?;
       header.end_offsets.push(end);
     }
@@ -373,54 +301,22 @@ impl TableSchema<'_> {
     let mut values: Vec<ColumnValue> = Vec::with_capacity(count);
     for (index, (&column, &end)) in self.columns.iter().zip(&header.end_offsets).enumerate() {
       let end: usize = end as usize;
-      let field: &[u8] = data.get(start..end).ok_or_else(|| {
-        db7_err::with_parameters(
-          invalid(
-            p!(qeLV6vNwp5),
-            db7_err::ErrorCode::InvalidTupleFieldOffsets,
-            "invalid tuple field offsets",
-          ),
-          [
-            db7_err::ErrorParameter::Unsigned { name: "column_index", value: index as u64 },
-            db7_err::ErrorParameter::Unsigned { name: "start", value: start as u64 },
-            db7_err::ErrorParameter::Unsigned { name: "end", value: end as u64 },
-            db7_err::ErrorParameter::Unsigned { name: "data_size", value: data.len() as u64 },
-          ],
-        )
-      })?;
+      let field: &[u8] = data
+        .get(start..end)
+        .ok_or_else(|| err_invalid_tuple_field_offsets(p!(qeLV6vNwp5), index as u64, start as u64, end as u64, data.len() as u64))?;
       let present: bool = header.null_bitmap.is_empty() || header.null_bitmap[index / 8] & (1 << (index % 8)) != 0;
       let value: ColumnValue = match (column, present) {
         (_, false) if field.is_empty() => ColumnValue::Null,
         (ColumnType::Int32, true) if field.len() == 4 => ColumnValue::Int32(order.convert_i32(bytemuck::pod_read_unaligned(field))),
         _ => {
-          return Err(db7_err::with_parameters(
-            invalid(
-              p!(JzMSlakt7F),
-              db7_err::ErrorCode::InvalidTupleFieldLength,
-              "invalid tuple field length",
-            ),
-            [
-              db7_err::ErrorParameter::Unsigned { name: "column_index", value: index as u64 },
-              db7_err::ErrorParameter::Unsigned { name: "field_size", value: field.len() as u64 },
-            ],
-          ));
+          return Err(err_invalid_tuple_field_length(p!(JzMSlakt7F), index as u64, field.len() as u64));
         }
       };
       values.push(value);
       start = end;
     }
     if start != data.len() {
-      return Err(db7_err::with_parameters(
-        invalid(
-          p!(tyYSPXOrAx),
-          db7_err::ErrorCode::UnexpectedBytesAfterTupleFields,
-          "unexpected bytes after tuple fields",
-        ),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "consumed_size", value: start as u64 },
-          db7_err::ErrorParameter::Unsigned { name: "data_size", value: data.len() as u64 },
-        ],
-      ));
+      return Err(err_unexpected_bytes_after_tuple_fields(p!(tyYSPXOrAx), start as u64, data.len() as u64));
     }
     Ok(values)
   }
@@ -428,23 +324,9 @@ impl TableSchema<'_> {
   fn column_count(&self) -> io::Result<u16> {
     //
     u16::try_from(self.columns.len()).map_err(|error: std::num::TryFromIntError| {
-      db7_err::with_parameter(
-        db7_err::reclassify(
-          p!(uECkswIJwS),
-          db7_err::ErrorCode::TooManyTableColumns,
-          io::ErrorKind::InvalidInput,
-          "too many table columns",
-          io::Error::new(io::ErrorKind::InvalidInput, error),
-        ),
-        db7_err::ErrorParameter::Unsigned { name: "column_count", value: self.columns.len() as u64 },
-      )
+      err_too_many_table_columns(p!(uECkswIJwS), io::Error::new(io::ErrorKind::InvalidInput, error), self.columns.len() as u64)
     })
   }
-}
-
-fn invalid(place_id: db7_err::PlaceId, code: db7_err::ErrorCode, message: &'static str) -> io::Error {
-  //
-  db7_err::new(place_id, code, io::ErrorKind::InvalidData, message)
 }
 
 #[cfg(test)]

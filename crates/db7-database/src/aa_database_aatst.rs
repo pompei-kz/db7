@@ -55,14 +55,8 @@ fn open__distinguishes_missing_root_and_metadata() {
 
   assert!(matches!(root_error, Some(DatabaseOpenError::RootNotFound(_, _))));
   assert!(matches!(metadata_error, Some(DatabaseOpenError::MetadataNotFound(_, _))));
-  assert_eq!(
-    db7_err::find_db_error(root_error.as_ref().unwrap()).unwrap().code(),
-    db7_err::ErrorCode::DatabaseRootNotFound
-  );
-  assert_eq!(
-    db7_err::find_db_error(metadata_error.as_ref().unwrap()).unwrap().code(),
-    db7_err::ErrorCode::DatabaseMetadataNotFound
-  );
+  assert_eq!(db7_err::find_db_error(root_error.as_ref().unwrap()).unwrap().code(), db7_err::ErrorCode::DatabaseRootNotFound);
+  assert_eq!(db7_err::find_db_error(metadata_error.as_ref().unwrap()).unwrap().code(), db7_err::ErrorCode::DatabaseMetadataNotFound);
   let root_message: String = root_error.unwrap().to_string();
   let metadata_message: String = metadata_error.unwrap().to_string();
   assert_eq!(&root_message[10..14], " :: ");
@@ -72,10 +66,7 @@ fn open__distinguishes_missing_root_and_metadata() {
   assert_ne!(&root_message[..10], &metadata_message[..10]);
   let fallback_error: io::Error = fallback_error.unwrap();
   assert_eq!(fallback_error.to_string(), root_message);
-  assert!(matches!(
-    fallback_error.get_ref().unwrap().downcast_ref::<DatabaseOpenError>(),
-    Some(DatabaseOpenError::RootNotFound(_, _))
-  ));
+  assert!(matches!(fallback_error.get_ref().unwrap().downcast_ref::<DatabaseOpenError>(), Some(DatabaseOpenError::RootNotFound(_, _))));
 }
 
 /// Проверяет стандартные параметры при отсутствии метаданных и чтение сохранённых префиксов.

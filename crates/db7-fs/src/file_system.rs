@@ -2,7 +2,7 @@
 //!
 //! Доступ по смещению сериализует работу с общим указателем позиции открытого файла.
 
-use db7_err::p;
+use db7_err::{err_file_io, err_file_system_length, err_with_path, p};
 
 use std::{
   ffi::OsString,
@@ -31,16 +31,16 @@ struct OsFile {
 impl FileSystem for OsFileSystem {
   fn canonicalize_directory(&self, path: &Path) -> io::Result<PathBuf> {
     //
-    fs::canonicalize(path).map_err(|error: io::Error| db7_err::with_path(p!(BsE6IufKDN), error, path))
+    fs::canonicalize(path).map_err(|error: io::Error| err_with_path(p!(BsE6IufKDN), error, path))
   }
 
   fn read_dir_names(&self, directory: &Path) -> io::Result<Vec<OsString>> {
     //
     fs::read_dir(directory)
-      .map_err(|error: io::Error| db7_err::with_path(p!(E5zBTflKGn), error, directory))?
+      .map_err(|error: io::Error| err_with_path(p!(E5zBTflKGn), error, directory))?
       .map(|entry: io::Result<fs::DirEntry>| {
         entry
-          .map_err(|error: io::Error| db7_err::with_path(p!(pCR5oXwHXH), error, directory))
+          .map_err(|error: io::Error| err_with_path(p!(pCR5oXwHXH), error, directory))
           .map(|entry: fs::DirEntry| entry.file_name())
       })
       .collect()
@@ -60,7 +60,7 @@ impl FileSystem for OsFileSystem {
       file: Mutex::new(
         options
           .open(path)
-          .map_err(|error: io::Error| db7_err::with_path(p!(c9xODbckw1), error, path))?,
+          .map_err(|error: io::Error| err_with_path(p!(c9xODbckw1), error, path))?,
       ),
       path: path.to_path_buf(),
     }))
@@ -70,9 +70,9 @@ impl FileSystem for OsFileSystem {
     //
     #[cfg(unix)]
     File::open(directory)
-      .map_err(|error: io::Error| db7_err::with_path(p!(lSQKY0Uag1), error, directory))?
+      .map_err(|error: io::Error| err_with_path(p!(lSQKY0Uag1), error, directory))?
       .sync_all()
-      .map_err(|error: io::Error| db7_err::with_path(p!(zuua1yNohj), error, directory))?;
+      .map_err(|error: io::Error| err_with_path(p!(zuua1yNohj), error, directory))?;
     #[cfg(not(unix))]
     let _ = directory;
     Ok(())
@@ -88,19 +88,19 @@ impl StorageFile for OsFile {
         .lock()
         .unwrap()
         .metadata()
-        .map_err(|error: io::Error| db7_err::with_path(p!(lMAQX02gMW), error, &self.path))?
+        .map_err(|error: io::Error| err_with_path(p!(lMAQX02gMW), error, &self.path))?
         .len(),
     )
   }
 
   fn set_len(&self, len: u64) -> io::Result<()> {
     //
-    self.file.lock().unwrap().set_len(len).map_err(|error: io::Error| {
-      db7_err::with_parameter(
-        db7_err::with_path(p!(IH80TbwH4R), error, &self.path),
-        db7_err::ErrorParameter::Unsigned { name: "length", value: len },
-      )
-    })
+    self
+      .file
+      .lock()
+      .unwrap()
+      .set_len(len)
+      .map_err(|error: io::Error| err_file_system_length(p!(IH80TbwH4R), error, &self.path, len))
   }
 
   fn read_exact_at(&self, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
@@ -108,10 +108,10 @@ impl StorageFile for OsFile {
     let mut file: std::sync::MutexGuard<'_, File> = self.file.lock().unwrap();
     file
       .seek(SeekFrom::Start(offset))
-      .map_err(|error: io::Error| file_io_error(p!(smirN8jJAc), error, &self.path, offset, bytes.len()))?;
+      .map_err(|error: io::Error| err_file_io(p!(smirN8jJAc), error, &self.path, offset, bytes.len()))?;
     file
       .read_exact(bytes)
-      .map_err(|error: io::Error| file_io_error(p!(fw2ZuoO0P4), error, &self.path, offset, bytes.len()))
+      .map_err(|error: io::Error| err_file_io(p!(fw2ZuoO0P4), error, &self.path, offset, bytes.len()))
   }
 
   fn write_all_at(&self, offset: u64, bytes: &[u8]) -> io::Result<()> {
@@ -119,10 +119,10 @@ impl StorageFile for OsFile {
     let mut file: std::sync::MutexGuard<'_, File> = self.file.lock().unwrap();
     file
       .seek(SeekFrom::Start(offset))
-      .map_err(|error: io::Error| file_io_error(p!(vyRTGUKEHS), error, &self.path, offset, bytes.len()))?;
+      .map_err(|error: io::Error| err_file_io(p!(vyRTGUKEHS), error, &self.path, offset, bytes.len()))?;
     file
       .write_all(bytes)
-      .map_err(|error: io::Error| file_io_error(p!(SJFXjjuIaX), error, &self.path, offset, bytes.len()))
+      .map_err(|error: io::Error| err_file_io(p!(SJFXjjuIaX), error, &self.path, offset, bytes.len()))
   }
 
   fn sync_data(&self) -> io::Result<()> {
@@ -132,7 +132,7 @@ impl StorageFile for OsFile {
       .lock()
       .unwrap()
       .sync_data()
-      .map_err(|error: io::Error| db7_err::with_path(p!(nQAb70l2Ms), error, &self.path))
+      .map_err(|error: io::Error| err_with_path(p!(nQAb70l2Ms), error, &self.path))
   }
 
   fn sync_all(&self) -> io::Result<()> {
@@ -142,7 +142,7 @@ impl StorageFile for OsFile {
       .lock()
       .unwrap()
       .sync_all()
-      .map_err(|error: io::Error| db7_err::with_path(p!(ptrPaFuV9u), error, &self.path))
+      .map_err(|error: io::Error| err_with_path(p!(ptrPaFuV9u), error, &self.path))
   }
 
   fn try_lock(&self) -> io::Result<()> {
@@ -152,19 +152,8 @@ impl StorageFile for OsFile {
       .lock()
       .unwrap()
       .try_lock()
-      .map_err(|error: std::fs::TryLockError| db7_err::with_path(p!(Ot98X3AaWZ), io::Error::from(error), &self.path))
+      .map_err(|error: std::fs::TryLockError| err_with_path(p!(Ot98X3AaWZ), io::Error::from(error), &self.path))
   }
-}
-
-fn file_io_error(place_id: db7_err::PlaceId, error: io::Error, path: &Path, offset: u64, size: usize) -> io::Error {
-  //
-  db7_err::with_parameters(
-    db7_err::with_path(place_id, error, path),
-    [
-      db7_err::ErrorParameter::Unsigned { name: "offset", value: offset },
-      db7_err::ErrorParameter::Unsigned { name: "size", value: size as u64 },
-    ],
-  )
 }
 
 #[cfg(test)]

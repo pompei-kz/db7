@@ -49,19 +49,19 @@ pub struct DbError {
 
 impl DbError {
   /// Создаёт ошибку заданной категории с контекстными параметрами.
-  pub fn new(code: ErrorCode, place_id: PlaceId, message: &'static str, parameters: Vec<ErrorParameter>) -> Self {
+  pub fn err_new(code: ErrorCode, place_id: PlaceId, message: &'static str, parameters: Vec<ErrorParameter>) -> Self {
     //
     Self { code, place_id, message: message.into(), parameters, source: None }
   }
 
   /// Создаёт ошибку с исходной причиной, сохраняемой при распространении.
-  pub fn with_source(code: ErrorCode, place_id: PlaceId, source: Box<dyn Error + Send + Sync>) -> Self {
+  pub fn err_with_source(code: ErrorCode, place_id: PlaceId, source: Box<dyn Error + Send + Sync>) -> Self {
     //
     Self { code, place_id, message: source.to_string(), parameters: Vec::new(), source: Some(source) }
   }
 
   /// Добавляет категорию и пояснение к причине, сохраняя её место и параметры при наличии.
-  pub(crate) fn with_context(code: ErrorCode, place_id: PlaceId, message: &'static str, source: io::Error) -> Self {
+  pub(crate) fn err_with_context(code: ErrorCode, place_id: PlaceId, message: &'static str, source: io::Error) -> Self {
     //
     let (place_id, parameters): (PlaceId, Vec<ErrorParameter>) = match find_db_error(&source) {
       Some(detail) => (detail.place_id(), detail.parameters().to_vec()),

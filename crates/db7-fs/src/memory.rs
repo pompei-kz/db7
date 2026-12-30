@@ -2,7 +2,10 @@
 //!
 //! Имитирует один каталог. Открытые дескрипторы разделяют данные и состояние блокировки файла, включая случай переименования.
 
-use db7_err::p;
+use db7_err::{
+  err_file_io, err_integer_conversion_failed, err_integer_conversion_failed_2, err_integer_conversion_failed_3, err_memory_length,
+  err_with_path, p,
+};
 
 use std::{
   collections::HashMap,
@@ -94,7 +97,7 @@ impl MemoryFileSystem {
     let mut files: std::sync::MutexGuard<'_, HashMap<OsString, Arc<FileContents>>> = self.files.lock().unwrap();
     let contents: Arc<FileContents> = files
       .remove(from)
-      .ok_or_else(|| db7_err::with_path(p!(qoh635fLvA), io::ErrorKind::NotFound.into(), from_path))?;
+      .ok_or_else(|| err_with_path(p!(qoh635fLvA), io::ErrorKind::NotFound.into(), from_path))?;
     files.insert(to, contents);
     Ok(())
   }
@@ -104,11 +107,11 @@ impl MemoryFileSystem {
     self.canonicalize_directory(
       path
         .parent()
-        .ok_or_else(|| db7_err::with_path(p!(MsJ8d9Nsqn), io::ErrorKind::NotFound.into(), path))?,
+        .ok_or_else(|| err_with_path(p!(MsJ8d9Nsqn), io::ErrorKind::NotFound.into(), path))?,
     )?;
     path
       .file_name()
-      .ok_or_else(|| db7_err::with_path(p!(koOqeVoaOQ), io::ErrorKind::InvalidInput.into(), path))
+      .ok_or_else(|| err_with_path(p!(koOqeVoaOQ), io::ErrorKind::InvalidInput.into(), path))
   }
 }
 
@@ -118,7 +121,7 @@ impl FileSystem for MemoryFileSystem {
     if path == self.directory() {
       Ok(self.directory().to_path_buf())
     } else {
-      Err(db7_err::with_path(p!(PhlFKqGTgn), io::ErrorKind::NotFound.into(), path))
+      Err(err_with_path(p!(PhlFKqGTgn), io::ErrorKind::NotFound.into(), path))
     }
   }
 
@@ -133,13 +136,13 @@ impl FileSystem for MemoryFileSystem {
     let name: &OsStr = self.file_name(path)?;
     let mut files: std::sync::MutexGuard<'_, HashMap<OsString, Arc<FileContents>>> = self.files.lock().unwrap();
     if matches!(mode, FileMode::CreateNew) && files.contains_key(name) {
-      return Err(db7_err::with_path(p!(ujSUbIWRxg), io::ErrorKind::AlreadyExists.into(), path));
+      return Err(err_with_path(p!(ujSUbIWRxg), io::ErrorKind::AlreadyExists.into(), path));
     }
     let contents: Arc<FileContents> = match mode {
       FileMode::CreateIfMissing | FileMode::CreateNew => files.entry(name.to_owned()).or_default().clone(),
       _ => files
         .get(name)
-        .ok_or_else(|| db7_err::with_path(p!(MhDhJuUUkk), io::ErrorKind::NotFound.into(), path))?
+        .ok_or_else(|| err_with_path(p!(MhDhJuUUkk), io::ErrorKind::NotFound.into(), path))?
         .clone(),
     };
     Ok(Box::new(MemoryFile {
@@ -166,25 +169,10 @@ impl StorageFile for MemoryFile {
   fn set_len(&self, len: u64) -> io::Result<()> {
     //
     if !self.writable {
-      return Err(db7_err::with_parameter(
-        db7_err::with_path(p!(cba91nbHiX), io::ErrorKind::PermissionDenied.into(), &self.path),
-        db7_err::ErrorParameter::Unsigned { name: "length", value: len },
-      ));
+      return Err(err_memory_length(p!(cba91nbHiX), io::ErrorKind::PermissionDenied.into(), &self.path, len));
     }
-    let len: usize = usize::try_from(len).map_err(|error: std::num::TryFromIntError| {
-      db7_err::with_parameters(
-        db7_err::new(
-          p!(rGCDEj5LHT),
-          db7_err::ErrorCode::IntegerConversionFailed,
-          io::ErrorKind::InvalidInput,
-          error,
-        ),
-        [
-          db7_err::ErrorParameter::Path { name: "path", value: self.path.clone() },
-          db7_err::ErrorParameter::Unsigned { name: "length", value: len },
-        ],
-      )
-    })?;
+    let len: usize = usize::try_from(len)
+      .map_err(|error: std::num::TryFromIntError| err_integer_conversion_failed_3(p!(rGCDEj5LHT), error, self.path.clone(), len))?;
     self.contents.bytes.lock().unwrap().resize(len, 0);
     Ok(())
   }
@@ -192,92 +180,40 @@ impl StorageFile for MemoryFile {
   fn read_exact_at(&self, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
     //
     if !self.readable {
-      return Err(memory_io_error(
-        p!(ZXGs5d0EG2),
-        io::ErrorKind::PermissionDenied.into(),
-        &self.path,
-        offset,
-        bytes.len(),
-      ));
+      return Err(err_file_io(p!(ZXGs5d0EG2), io::ErrorKind::PermissionDenied.into(), &self.path, offset, bytes.len()));
     }
     if bytes.is_empty() {
       return Ok(());
     }
     let offset: usize = usize::try_from(offset).map_err(|error: std::num::TryFromIntError| {
-      db7_err::with_parameters(
-        db7_err::new(
-          p!(mIWzNByM3G),
-          db7_err::ErrorCode::IntegerConversionFailed,
-          io::ErrorKind::UnexpectedEof,
-          error,
-        ),
-        [
-          db7_err::ErrorParameter::Path { name: "path", value: self.path.clone() },
-          db7_err::ErrorParameter::Unsigned { name: "offset", value: offset },
-          db7_err::ErrorParameter::Unsigned { name: "size", value: bytes.len() as u64 },
-        ],
-      )
+      err_integer_conversion_failed_2(p!(mIWzNByM3G), error, self.path.clone(), offset, bytes.len() as u64)
     })?;
     let data: std::sync::MutexGuard<'_, Vec<u8>> = self.contents.bytes.lock().unwrap();
-    let tail: &[u8] = data.get(offset..).ok_or_else(|| {
-      memory_io_error(
-        p!(xIGETFyi5e),
-        io::ErrorKind::UnexpectedEof.into(),
-        &self.path,
-        offset as u64,
-        bytes.len(),
-      )
-    })?;
-    bytes.copy_from_slice(tail.get(..bytes.len()).ok_or_else(|| {
-      memory_io_error(
-        p!(dC9abRosfa),
-        io::ErrorKind::UnexpectedEof.into(),
-        &self.path,
-        offset as u64,
-        bytes.len(),
-      )
-    })?);
+    let tail: &[u8] = data
+      .get(offset..)
+      .ok_or_else(|| err_file_io(p!(xIGETFyi5e), io::ErrorKind::UnexpectedEof.into(), &self.path, offset as u64, bytes.len()))?;
+    bytes.copy_from_slice(
+      tail
+        .get(..bytes.len())
+        .ok_or_else(|| err_file_io(p!(dC9abRosfa), io::ErrorKind::UnexpectedEof.into(), &self.path, offset as u64, bytes.len()))?,
+    );
     Ok(())
   }
 
   fn write_all_at(&self, offset: u64, bytes: &[u8]) -> io::Result<()> {
     //
     if !self.writable {
-      return Err(memory_io_error(
-        p!(dFSOWiQgAg),
-        io::ErrorKind::PermissionDenied.into(),
-        &self.path,
-        offset,
-        bytes.len(),
-      ));
+      return Err(err_file_io(p!(dFSOWiQgAg), io::ErrorKind::PermissionDenied.into(), &self.path, offset, bytes.len()));
     }
     if bytes.is_empty() {
       return Ok(());
     }
     let offset: usize = usize::try_from(offset).map_err(|error: std::num::TryFromIntError| {
-      db7_err::with_parameters(
-        db7_err::new(
-          p!(Y4SE8dxvnD),
-          db7_err::ErrorCode::IntegerConversionFailed,
-          io::ErrorKind::InvalidInput,
-          error,
-        ),
-        [
-          db7_err::ErrorParameter::Path { name: "path", value: self.path.clone() },
-          db7_err::ErrorParameter::Unsigned { name: "offset", value: offset },
-          db7_err::ErrorParameter::Unsigned { name: "size", value: bytes.len() as u64 },
-        ],
-      )
+      err_integer_conversion_failed(p!(Y4SE8dxvnD), error, self.path.clone(), offset, bytes.len() as u64)
     })?;
-    let end: usize = offset.checked_add(bytes.len()).ok_or_else(|| {
-      memory_io_error(
-        p!(LcBk2gtEHe),
-        io::ErrorKind::InvalidInput.into(),
-        &self.path,
-        offset as u64,
-        bytes.len(),
-      )
-    })?;
+    let end: usize = offset
+      .checked_add(bytes.len())
+      .ok_or_else(|| err_file_io(p!(LcBk2gtEHe), io::ErrorKind::InvalidInput.into(), &self.path, offset as u64, bytes.len()))?;
     let mut data: std::sync::MutexGuard<'_, Vec<u8>> = self.contents.bytes.lock().unwrap();
     if end > data.len() {
       data.resize(end, 0);
@@ -305,21 +241,10 @@ impl StorageFile for MemoryFile {
       .contents
       .locked
       .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-      .map_err(|_: bool| db7_err::with_path(p!(qUVwhND4FZ), io::ErrorKind::WouldBlock.into(), &self.path))?;
+      .map_err(|_: bool| err_with_path(p!(qUVwhND4FZ), io::ErrorKind::WouldBlock.into(), &self.path))?;
     self.owns_lock.store(true, Ordering::Release);
     Ok(())
   }
-}
-
-fn memory_io_error(place_id: db7_err::PlaceId, error: io::Error, path: &Path, offset: u64, size: usize) -> io::Error {
-  //
-  db7_err::with_parameters(
-    db7_err::with_path(place_id, error, path),
-    [
-      db7_err::ErrorParameter::Unsigned { name: "offset", value: offset },
-      db7_err::ErrorParameter::Unsigned { name: "size", value: size as u64 },
-    ],
-  )
 }
 
 impl Drop for MemoryFile {

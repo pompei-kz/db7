@@ -63,5 +63,28 @@ fn decode__accepts_one_and_rejects_invalid_header() -> io::Result<()> {
   assert_eq!(missing.kind(), io::ErrorKind::InvalidData);
   assert_eq!(flags.kind(), io::ErrorKind::InvalidData);
   assert_eq!(short.kind(), io::ErrorKind::InvalidData);
+
+  let short_detail: &db7_err::DbError = db7_err::find_db_error(&short).unwrap();
+  assert_eq!(short_detail.code(), db7_err::ErrorCode::IncompleteRowVersionHeader);
+  assert_eq!(short_detail.place_id(), db7_err::PlaceId::new("LFL5ae4LgP"));
+  assert!(
+    short_detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Unsigned { name: "actual_size", value: 8 })
+  );
+  assert!(
+    short_detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Unsigned { name: "expected_size", value: 9 })
+  );
+
+  let flags_detail: &db7_err::DbError = db7_err::find_db_error(&flags).unwrap();
+  assert_eq!(flags_detail.code(), db7_err::ErrorCode::InvalidRowVersionHeader);
+  assert_eq!(flags_detail.place_id(), db7_err::PlaceId::new("NLPwtat9W4"));
+  assert!(
+    flags_detail
+      .parameters()
+      .contains(&db7_err::ErrorParameter::Unsigned { name: "reserved_flags", value: 1 })
+  );
   Ok(())
 }

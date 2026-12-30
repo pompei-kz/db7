@@ -2,7 +2,7 @@
 //!
 //! Определяет ссылки на записи, параметры двоичного формата и демонстрационный тип записи.
 
-use db7_err::p;
+use db7_err::{err_invalid_wal_record_length, err_invalid_wal_segment, err_unknown_wal_record_type, err_wal_segment_index_overflow, p};
 
 use std::io;
 
@@ -38,21 +38,9 @@ impl WalOptions {
   pub(crate) fn validate(self, memory_limit: usize) -> io::Result<()> {
     //
     if self.segment_size_bytes < HEADER_BYTES as u32 || self.segment_size_bytes as usize > memory_limit || self.segment_count_on_file == 0 {
-      return Err(db7_err::with_parameter(
-        db7_err::with_parameter(
-          db7_err::with_parameter(
-            db7_err::new(
-              p!(RWg5BeJOTq),
-              db7_err::ErrorCode::InvalidWalSegmentGeometry,
-              io::ErrorKind::InvalidInput,
-              "invalid WAL segment geometry",
-            ),
-            db7_err::ErrorParameter::Unsigned { name: "segment_size", value: self.segment_size_bytes.into() },
-          ),
-          db7_err::ErrorParameter::Unsigned { name: "segments_per_file", value: self.segment_count_on_file.into() },
-        ),
-        db7_err::ErrorParameter::Unsigned { name: "memory_limit", value: memory_limit as u64 },
-      ));
+      let segment_size: u64 = self.segment_size_bytes.into();
+      let segments_per_file: u64 = self.segment_count_on_file.into();
+      return Err(err_invalid_wal_segment(p!(RWg5BeJOTq), segment_size, segments_per_file, memory_limit as u64));
     }
     Ok(())
   }
@@ -85,19 +73,7 @@ impl WalRecordRef_DATA {
     let size: u64 = u64::from(size);
     Ok(Self {
       segment_index: self.segment_index.checked_add(offset / size).ok_or_else(|| {
-        db7_err::with_parameters(
-          invalid(
-            p!(DPwsZwuDD4),
-            db7_err::ErrorCode::WalSegmentIndexOverflow,
-            "WAL segment index overflow",
-          ),
-          [
-            db7_err::ErrorParameter::Unsigned { name: "segment_index", value: self.segment_index },
-            db7_err::ErrorParameter::Unsigned { name: "offset", value: self.offset_in_segment.into() },
-            db7_err::ErrorParameter::Unsigned { name: "advance_size", value: count as u64 },
-            db7_err::ErrorParameter::Unsigned { name: "segment_size", value: size },
-          ],
-        )
+        err_wal_segment_index_overflow(p!(DPwsZwuDD4), self.segment_index, self.offset_in_segment.into(), count as u64, size)
       })?,
       offset_in_segment: (offset % size) as u32,
     })
@@ -162,29 +138,11 @@ impl WalRecordHeader_DATA {
     let encoded: Self = bytemuck::cast(bytes);
     let Self { length_bytes, record_type }: Self = encoded.convert(order);
     if !(HEADER_BYTES as u32..=size).contains(&length_bytes) {
-      return Err(db7_err::with_parameters(
-        invalid(
-          p!(pWxBlSSbMz),
-          db7_err::ErrorCode::InvalidWalRecordLength,
-          "invalid WAL record length",
-        ),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "record_length", value: length_bytes.into() },
-          db7_err::ErrorParameter::Unsigned { name: "segment_size", value: size.into() },
-        ],
-      ));
+      return Err(err_invalid_wal_record_length(p!(pWxBlSSbMz), length_bytes.into(), size.into()));
     }
     if record_type != 1 {
-      return Err(db7_err::with_parameter(
-        invalid(p!(PKtX745Aoq), db7_err::ErrorCode::UnknownWalRecordType, "unknown WAL record type"),
-        db7_err::ErrorParameter::Unsigned { name: "record_type", value: record_type.into() },
-      ));
+      return Err(err_unknown_wal_record_type(p!(PKtX745Aoq), record_type.into()));
     }
     Ok(Self { length_bytes, record_type })
   }
-}
-
-pub(crate) fn invalid(place_id: db7_err::PlaceId, code: db7_err::ErrorCode, message: &'static str) -> io::Error {
-  //
-  db7_err::new(place_id, code, io::ErrorKind::InvalidData, message)
 }

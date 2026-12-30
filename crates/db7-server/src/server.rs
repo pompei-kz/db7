@@ -2,7 +2,7 @@
 //!
 //! Рабочий поток периодически пишет сообщения о состоянии. Обработчик Ctrl+C передаёт ему сигнал завершения.
 
-use db7_err::p;
+use db7_err::{err_server_thread_panicked, err_signal_handler_registration_failed, err_with_operation, p};
 
 use std::{
   error::Error,
@@ -56,12 +56,7 @@ pub fn run(output: &mut (impl Write + Send)) -> Result<(), Box<dyn Error>> {
   ctrlc::set_handler(move || {
     let _ = stop.send(());
   })
-  .map_err(|error: ctrlc::Error| {
-    db7_err::with_parameter(
-      db7_err::other(p!(hgfY5mbElj), db7_err::ErrorCode::SignalHandlerRegistrationFailed, error),
-      db7_err::ErrorParameter::Text { name: "signal", value: "Ctrl+C".into() },
-    )
-  })?;
+  .map_err(|error: ctrlc::Error| err_signal_handler_registration_failed(p!(hgfY5mbElj), error, "Ctrl+C".into()))?;
 
   thread::scope(|scope: &thread::Scope<'_, '_>| {
     scope
@@ -73,42 +68,32 @@ pub fn run(output: &mut (impl Write + Send)) -> Result<(), Box<dyn Error>> {
           .copied()
           .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
           .unwrap_or("неизвестная причина паники");
-        db7_err::with_parameters(
-          db7_err::other(
-            p!(WvSH9Em4dS),
-            db7_err::ErrorCode::ServerThreadPanicked,
-            "Поток сервера аварийно завершился.",
-          ),
-          [
-            db7_err::ErrorParameter::Text { name: "thread", value: "heartbeat".into() },
-            db7_err::ErrorParameter::Text { name: "panic", value: reason.to_owned() },
-          ],
-        )
+        err_server_thread_panicked(p!(WvSH9Em4dS), "heartbeat".into(), reason.to_owned())
       })?
   })?;
 
   writeln!(output, "Сервер db7 завершает работу.")
-    .map_err(|error: io::Error| db7_err::with_operation(p!(LJEdz3yl6w), error, "запись сообщения о завершении сервера"))?;
+    .map_err(|error: io::Error| err_with_operation(p!(LJEdz3yl6w), error, "запись сообщения о завершении сервера"))?;
   output
     .flush()
-    .map_err(|error: io::Error| db7_err::with_operation(p!(mY72Tq6JWx), error, "сброс завершающего сообщения сервера"))?;
+    .map_err(|error: io::Error| err_with_operation(p!(mY72Tq6JWx), error, "сброс завершающего сообщения сервера"))?;
   Ok(())
 }
 
 fn heartbeat(output: &mut impl Write, shutdown: mpsc::Receiver<()>) -> io::Result<()> {
   //
   writeln!(output, "Сервер db7 запущен.")
-    .map_err(|error: io::Error| db7_err::with_operation(p!(d1p5HAzBoD), error, "запись сообщения о запуске сервера"))?;
+    .map_err(|error: io::Error| err_with_operation(p!(d1p5HAzBoD), error, "запись сообщения о запуске сервера"))?;
   output
     .flush()
-    .map_err(|error: io::Error| db7_err::with_operation(p!(Rc6Ew84Vnd), error, "сброс сообщения о запуске сервера"))?;
+    .map_err(|error: io::Error| err_with_operation(p!(Rc6Ew84Vnd), error, "сброс сообщения о запуске сервера"))?;
 
   while let Err(RecvTimeoutError::Timeout) = shutdown.recv_timeout(HEARTBEAT_INTERVAL) {
     writeln!(output, "Сервер db7 работает.")
-      .map_err(|error: io::Error| db7_err::with_operation(p!(G7gM8s9QCw), error, "запись сообщения о состоянии сервера"))?;
+      .map_err(|error: io::Error| err_with_operation(p!(G7gM8s9QCw), error, "запись сообщения о состоянии сервера"))?;
     output
       .flush()
-      .map_err(|error: io::Error| db7_err::with_operation(p!(isXXind9NU), error, "сброс сообщения о состоянии сервера"))?;
+      .map_err(|error: io::Error| err_with_operation(p!(isXXind9NU), error, "сброс сообщения о состоянии сервера"))?;
   }
 
   Ok(())

@@ -2,14 +2,14 @@
 //!
 //! Хранит два поколения в раздельных областях файла и выбирает последнюю копию с корректной контрольной суммой.
 
-use db7_err::p;
+use db7_err::{err_no_valid_wal_metadata_copy, err_wal_meta_slot_offset, err_wal_metadata_sync, err_wal_metadata_write, p};
 
 use std::io;
 
 use db7_common::{ByteOrder, crc32};
 use db7_fs::StorageFile;
 
-use crate::{WalMeta, WalOptions, WalRecordRef_DATA, aa_wal::invalid};
+use crate::{WalMeta, WalOptions, WalRecordRef_DATA};
 
 const SLOT_BYTES: usize = size_of::<WalMetaRecord_DATA>();
 const _: () = assert!(SLOT_BYTES == 50);
@@ -92,21 +92,10 @@ pub(crate) fn store(file: &dyn StorageFile, meta: WalMeta) -> io::Result<()> {
   let record: WalMetaRecord_DATA = WalMetaRecord_DATA { payload, checksum: order.convert_u32(crc32(bytemuck::bytes_of(&payload))) };
   file
     .write_all_at(meta.generation % 2 * SLOT_STRIDE, bytemuck::bytes_of(&record))
-    .map_err(|error: io::Error| {
-      db7_err::with_parameters(
-        db7_err::with_place(p!(ponF2pCnUn), error),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "generation", value: meta.generation },
-          db7_err::ErrorParameter::Unsigned { name: "offset", value: meta.generation % 2 * SLOT_STRIDE },
-        ],
-      )
-    })?;
-  file.sync_all().map_err(|error: io::Error| {
-    db7_err::with_parameter(
-      db7_err::with_place(p!(SvO29u4y41), error),
-      db7_err::ErrorParameter::Unsigned { name: "generation", value: meta.generation },
-    )
-  })
+    .map_err(|error: io::Error| err_wal_metadata_write(p!(ponF2pCnUn), error, meta.generation, meta.generation % 2 * SLOT_STRIDE))?;
+  file
+    .sync_all()
+    .map_err(|error: io::Error| err_wal_metadata_sync(p!(SvO29u4y41), error, meta.generation))
 }
 
 pub(crate) fn load(file: &dyn StorageFile) -> io::Result<WalMeta> {
@@ -117,30 +106,16 @@ pub(crate) fn load(file: &dyn StorageFile) -> io::Result<WalMeta> {
     .into_iter()
     .flatten()
     .max_by_key(|meta: &WalMeta| meta.generation)
-    .ok_or_else(|| {
-      db7_err::with_parameter(
-        invalid(
-          p!(CuIZVYr6ET),
-          db7_err::ErrorCode::NoValidWalMetadataCopy,
-          "no valid WAL metadata copy",
-        ),
-        db7_err::ErrorParameter::Unsigned { name: "copies_checked", value: 2 },
-      )
-    })
+    .ok_or_else(|| err_no_valid_wal_metadata_copy(p!(CuIZVYr6ET), 2))
 }
 
 fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<WalMeta>> {
   //
   let mut bytes: [u8; SLOT_BYTES] = [0; SLOT_BYTES];
-  match file.read_exact_at(slot * SLOT_STRIDE, &mut bytes).map_err(|error: io::Error| {
-    db7_err::with_parameters(
-      db7_err::with_place(p!(angfRbxxtH), error),
-      [
-        db7_err::ErrorParameter::Unsigned { name: "slot", value: slot },
-        db7_err::ErrorParameter::Unsigned { name: "offset", value: slot * SLOT_STRIDE },
-      ],
-    )
-  }) {
+  match file
+    .read_exact_at(slot * SLOT_STRIDE, &mut bytes)
+    .map_err(|error: io::Error| err_wal_meta_slot_offset(p!(angfRbxxtH), error, slot, slot * SLOT_STRIDE))
+  {
     Ok(()) => (),
     Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
     Err(error) => return Err(error),

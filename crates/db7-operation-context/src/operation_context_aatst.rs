@@ -35,18 +35,10 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
     let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
     let _wal: Wal = Wal::create_for_database(WalOptions { segment_size_bytes: 1024, ..WalOptions::default() }, cache.clone()).await?;
 
-    let mut transactions: TransactionStore = TransactionStore::create(
-      cache.clone(),
-      TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() },
-    )
-    .await?;
-    let mut table: PhysicalTable = PhysicalTable::create(
-      root,
-      data_line_id,
-      LineOptions { segment_size_bytes: 1024, ..LineOptions::default() },
-      cache,
-    )
-    .await?;
+    let mut transactions: TransactionStore =
+      TransactionStore::create(cache.clone(), TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() }).await?;
+    let mut table: PhysicalTable =
+      PhysicalTable::create(root, data_line_id, LineOptions { segment_size_bytes: 1024, ..LineOptions::default() }, cache).await?;
 
     fs.write(table.structure_path(), two_int_columns().encode()?)?;
 
@@ -118,28 +110,16 @@ async fn updates_version_and_reopens_after_commit() -> io::Result<()> {
   //
 
   assert_eq!(columns, [ColumnType::Int32; 2]);
-  assert_eq!(
-    schema.decode_tuple_body(order, &original_body)?,
-    [ColumnValue::Int32(10), ColumnValue::Int32(-20)]
-  );
-  assert_eq!(
-    schema.decode_tuple_body(order, &second_body)?,
-    [ColumnValue::Int32(30), ColumnValue::Int32(40)]
-  );
+  assert_eq!(schema.decode_tuple_body(order, &original_body)?, [ColumnValue::Int32(10), ColumnValue::Int32(-20)]);
+  assert_eq!(schema.decode_tuple_body(order, &second_body)?, [ColumnValue::Int32(30), ColumnValue::Int32(40)]);
   assert_eq!(lazy, None);
   assert_ne!(original_tuple, replacement);
   assert_eq!(committed, TransactionState::Committed);
 
-  assert_eq!(
-    schema.decode_tuple_body(order, &old_body)?,
-    [ColumnValue::Int32(10), ColumnValue::Int32(-20)]
-  );
+  assert_eq!(schema.decode_tuple_body(order, &old_body)?, [ColumnValue::Int32(10), ColumnValue::Int32(-20)]);
   let invalidated_by: Option<TransactionShortId> = old_header.invalidated_by_transaction_id;
   assert_eq!(invalidated_by, Some(tx));
-  assert_eq!(
-    schema.decode_tuple_body(order, &new_body)?,
-    [ColumnValue::Int32(10), ColumnValue::Int32(-21)]
-  );
+  assert_eq!(schema.decode_tuple_body(order, &new_body)?, [ColumnValue::Int32(10), ColumnValue::Int32(-21)]);
   let created_by: TransactionShortId = new_header.created_by_transaction_id;
   assert_eq!(created_by, tx);
   assert_eq!(invisible, None);
@@ -161,11 +141,8 @@ async fn reports_operation_context_and_missing_savepoint_parameters() -> io::Res
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
-  let transactions: TransactionStore = TransactionStore::create(
-    cache,
-    TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() },
-  )
-  .await?;
+  let transactions: TransactionStore =
+    TransactionStore::create(cache, TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() }).await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
   let manager: OperationContextManager = OperationContextManager::default();
   let mut operation: OperationContextHandle<'_> = manager.create(db);
@@ -209,11 +186,8 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   let root: &std::path::Path = fs.directory();
   let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs.clone()));
-  let mut transactions: TransactionStore = TransactionStore::create(
-    cache.clone(),
-    TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() },
-  )
-  .await?;
+  let mut transactions: TransactionStore =
+    TransactionStore::create(cache.clone(), TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() }).await?;
   let aborted: TransactionShortId = transactions.begin_short(None).await?;
   transactions.set_state_short(aborted, TransactionState::Aborted).await?;
   let creator: TransactionShortId = transactions.begin_short(None).await?;
@@ -225,13 +199,8 @@ async fn freezes_old_creators_and_revokes_blocking_snapshots() -> io::Result<()>
   db7_database::TransactionCursor { last: u32::MAX, generation: previous.generation + 1, ..previous }.store(cursor.as_ref())?;
   let transactions: TransactionStore = TransactionStore::open(cache.clone()).await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
-  let mut table: PhysicalTable = PhysicalTable::create(
-    root,
-    DataLineId::new(75),
-    LineOptions { segment_size_bytes: 1024, ..LineOptions::default() },
-    cache,
-  )
-  .await?;
+  let mut table: PhysicalTable =
+    PhysicalTable::create(root, DataLineId::new(75), LineOptions { segment_size_bytes: 1024, ..LineOptions::default() }, cache).await?;
   let obsolete: TupleRef = table.append(aborted, b"aborted").await?;
   let address: TupleRef = table.append(creator, b"stable").await?;
   db.register_table(table).await?;
@@ -363,22 +332,17 @@ async fn canceled_task_and_cleanup_preserve_operation_for_retry() -> io::Result<
   let fs: Arc<MemoryFileSystem> = Arc::default();
   let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(fs.directory(), fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 1024, fs));
-  let transactions: TransactionStore = TransactionStore::create(
-    cache,
-    TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() },
-  )
-  .await?;
+  let transactions: TransactionStore =
+    TransactionStore::create(cache, TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() }).await?;
   let db: Arc<OperationDatabase> = Arc::new(OperationDatabase::new(transactions));
   let manager: OperationContextManager = OperationContextManager::default();
-  let mut request: std::pin::Pin<Box<_>> = Box::pin(manager.execute(
-    db.clone(),
-    async |operation: &mut crate::OperationContext| -> io::Result<()> {
+  let mut request: std::pin::Pin<Box<_>> =
+    Box::pin(manager.execute(db.clone(), async |operation: &mut crate::OperationContext| -> io::Result<()> {
       operation.begin_transaction()?;
       operation.create_snapshot().await?;
       pending::<()>().await;
       Ok(())
-    },
-  ));
+    }));
 
   //
   //
@@ -416,11 +380,8 @@ async fn tuple_references_are_resolved_within_selected_data_line() -> io::Result
   let root: &std::path::Path = fs.directory();
   let database: Arc<db7_database::Database> = Arc::new(db7_database::Database::open_or_new(root, fs.as_ref())?);
   let cache: Arc<SegmentCacheMirror> = Arc::new(SegmentCacheMirror::with_database(database, 8192, fs.clone()));
-  let transactions: TransactionStore = TransactionStore::create(
-    cache.clone(),
-    TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() },
-  )
-  .await?;
+  let transactions: TransactionStore =
+    TransactionStore::create(cache.clone(), TransactionOptions { segment_size_bytes: 1024, ..TransactionOptions::default() }).await?;
   let first_id: DataLineId = DataLineId::new(75);
   let second_id: DataLineId = DataLineId::new(76);
   let first_table: PhysicalTable = PhysicalTable::create(root, first_id, LineOptions::default(), cache.clone()).await?;

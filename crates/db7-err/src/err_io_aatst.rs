@@ -13,16 +13,13 @@ fn with_place__preserves_original_location_and_cause() {
 
   //
   //
-  let first: io::Error = with_place(p!(C4nm8J7zQ2), source);
-  let result: io::Error = with_place(p!(r6Vy2M8nK5), first);
+  let first: io::Error = err_with_place(p!(C4nm8J7zQ2), source);
+  let result: io::Error = err_with_place(p!(r6Vy2M8nK5), first);
   //
   //
 
   assert_eq!(result.kind(), io::ErrorKind::NotFound);
-  assert_eq!(
-    result.to_string(),
-    format!("C4nm8J7zQ2 :: [{}] missing", crate::ErrorCode::IoNotFound.number())
-  );
+  assert_eq!(result.to_string(), format!("C4nm8J7zQ2 :: [{}] missing", crate::ErrorCode::IoNotFound.number()));
   let located: &(dyn Error + 'static) = result.get_ref().unwrap();
   assert_eq!(located.source().unwrap().to_string(), "missing");
 }
@@ -37,7 +34,7 @@ fn with_place__retains_os_error_as_source() {
 
   //
   //
-  let result: io::Error = with_place(p!(tG5dP2nH6A), original);
+  let result: io::Error = err_with_place(p!(tG5dP2nH6A), original);
   //
   //
 
@@ -53,24 +50,14 @@ fn with_place__retains_os_error_as_source() {
 fn reclassify__preserves_location_parameters_and_source() {
   //
   let source: io::Error = with_parameter(
-    new(
-      p!(X7yZw2H9kQ),
-      crate::ErrorCode::InvalidDatabaseFilePrefix,
-      io::ErrorKind::InvalidInput,
-      "bad prefix",
-    ),
+    err_new(p!(X7yZw2H9kQ), crate::ErrorCode::InvalidDatabaseFilePrefix, io::ErrorKind::InvalidInput, "bad prefix"),
     crate::ErrorParameter::Text { name: "prefix", value: "bad/".into() },
   );
 
   //
   //
-  let result: io::Error = reclassify(
-    p!(g8Qa7V4vFz),
-    crate::ErrorCode::InvalidDatabaseMetadata,
-    io::ErrorKind::InvalidData,
-    "bad metadata",
-    source,
-  );
+  let result: io::Error =
+    err_reclassify(p!(g8Qa7V4vFz), crate::ErrorCode::InvalidDatabaseMetadata, io::ErrorKind::InvalidData, "bad metadata", source);
   //
   //
 

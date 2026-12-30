@@ -2,7 +2,9 @@
 //!
 //! Замораживает подтверждённых создателей и удаляет ссылки, исход которых уже одинаков для всех снимков.
 
-use db7_err::p;
+use db7_err::{
+  err_transaction_ids_still_referenced_by_row_versions, err_transaction_rollover_requires_a_complete_catalog, err_with_operation, p,
+};
 
 use std::{collections::BTreeSet, io};
 
@@ -55,20 +57,10 @@ impl OperationDatabase {
     if boundary {
       let registered: Vec<DataLineId> = state.tables.keys().copied().collect();
       if !confirm_complete_catalog(&registered).map_err(|error: io::Error| {
-        maintenance_error(
-          db7_err::with_operation(p!(Z7h43WksuC), error, "проверка полноты каталога"),
-          self,
-          &state,
-          overlapping,
-          next,
-        )
+        maintenance_error(err_with_operation(p!(Z7h43WksuC), error, "проверка полноты каталога"), self, &state, overlapping, next)
       })? {
         return Err(maintenance_error(
-          db7_err::other(
-            p!(VJrdx5n0rI),
-            db7_err::ErrorCode::TransactionRolloverRequiresACompleteCatalog,
-            "transaction rollover requires a complete catalog",
-          ),
+          err_transaction_rollover_requires_a_complete_catalog(p!(VJrdx5n0rI)),
           self,
           &state,
           overlapping,
@@ -82,11 +74,7 @@ impl OperationDatabase {
     if boundary {
       if blocked {
         return Err(maintenance_error(
-          db7_err::other(
-            p!(V60ZkHBFLY),
-            db7_err::ErrorCode::TransactionIdsStillReferencedByRowVersions,
-            "transaction IDs still referenced by row versions",
-          ),
+          err_transaction_ids_still_referenced_by_row_versions(p!(V60ZkHBFLY)),
           self,
           &state,
           overlapping,

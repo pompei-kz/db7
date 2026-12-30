@@ -59,15 +59,9 @@ fn rejects_oversize_and_colliding_prefixes() {
   assert_eq!(detail.code(), db7_err::ErrorCode::MetadataPrefixExceeds15Utf8Bytes);
   assert!(matches!(&detail.parameters()[0], db7_err::ErrorParameter::Text { name: "prefix", value } if value == "аааааааа"));
   let separator: io::Error = separator.unwrap_err();
-  assert_eq!(
-    db7_err::find_db_error(&separator).unwrap().code(),
-    db7_err::ErrorCode::InvalidDatabaseFilePrefix
-  );
+  assert_eq!(db7_err::find_db_error(&separator).unwrap().code(), db7_err::ErrorCode::InvalidDatabaseFilePrefix);
   let conflicting: io::Error = conflicting.err().unwrap();
-  assert_eq!(
-    db7_err::find_db_error(&conflicting).unwrap().code(),
-    db7_err::ErrorCode::DatabaseFilePrefixesCollide
-  );
+  assert_eq!(db7_err::find_db_error(&conflicting).unwrap().code(), db7_err::ErrorCode::DatabaseFilePrefixesCollide);
 }
 
 /// Проверяет, что поле без завершающего нуля считается повреждённым.

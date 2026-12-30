@@ -3,7 +3,10 @@
 //! Задача единолично владеет своей операционной; менеджер получает её обратно для очистки.
 //! Общее состояние БД сериализует публикацию транзакций и снимков.
 
-use db7_err::p;
+use db7_err::{
+  err_manager_context_id_database_root, err_table_has_no_row_version_headers, err_table_is_already_registered,
+  err_table_uses_another_segment_cache, p,
+};
 
 use std::{
   collections::{BTreeMap, BTreeSet},
@@ -80,26 +83,10 @@ impl OperationDatabase {
   pub async fn register_table(&self, table: PhysicalTable) -> io::Result<()> {
     //
     if !table.has_row_versions() {
-      return Err(db7_err::with_parameter(
-        db7_err::new(
-          p!(yKir5wXGgR),
-          db7_err::ErrorCode::TableHasNoRowVersionHeaders,
-          io::ErrorKind::InvalidInput,
-          "table has no row version headers",
-        ),
-        db7_err::ErrorParameter::Unsigned { name: "table_id", value: table.id().get().into() },
-      ));
+      return Err(err_table_has_no_row_version_headers(p!(yKir5wXGgR), table.id().get().into()));
     }
     if !Arc::ptr_eq(table.segment_cache(), &self.cache) {
-      return Err(db7_err::with_parameter(
-        db7_err::new(
-          p!(wRx67lKcFb),
-          db7_err::ErrorCode::TableUsesAnotherSegmentCache,
-          io::ErrorKind::InvalidInput,
-          "table uses another segment cache",
-        ),
-        db7_err::ErrorParameter::Unsigned { name: "table_id", value: table.id().get().into() },
-      ));
+      return Err(err_table_uses_another_segment_cache(p!(wRx67lKcFb), table.id().get().into()));
     }
     let table_id: DataLineId = table.id();
     let mut state: async_lock::MutexGuard<'_, DatabaseState> = self.state.lock().await;
@@ -108,15 +95,7 @@ impl OperationDatabase {
       entry.insert(table);
       Ok(())
     } else {
-      Err(db7_err::with_parameter(
-        db7_err::new(
-          p!(OEYVml0Pum),
-          db7_err::ErrorCode::TableIsAlreadyRegistered,
-          io::ErrorKind::AlreadyExists,
-          "table is already registered",
-        ),
-        db7_err::ErrorParameter::Unsigned { name: "table_id", value: table_id.get().into() },
-      ))
+      Err(err_table_is_already_registered(p!(OEYVml0Pum), table_id.get().into()))
     }
   }
 
@@ -177,13 +156,7 @@ impl OperationContextManager {
     let database_root: std::path::PathBuf = database.database().root().to_path_buf();
     let mut operation: OperationContextHandle<'_> = self.create(database);
     let result: io::Result<T> = request(&mut operation).await.map_err(|error: io::Error| {
-      db7_err::with_parameters(
-        db7_err::with_operation(p!(E4q3Pm7rYD), error, "выполнение запроса в операционной"),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "context_id", value: operation.id() },
-          db7_err::ErrorParameter::Path { name: "database_root", value: database_root },
-        ],
-      )
+      err_manager_context_id_database_root(p!(E4q3Pm7rYD), error, "выполнение запроса в операционной", operation.id(), database_root)
     });
     operation.close().await?;
     result

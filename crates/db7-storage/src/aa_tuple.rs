@@ -2,7 +2,7 @@
 //!
 //! Задаёт постоянный адрес кортежа и бинарный формат его транзакционного заголовка.
 
-use db7_err::p;
+use db7_err::{err_incomplete_tuple_header, err_invalid_tuple_header, err_tuple_header_reserved_flags, p};
 
 use std::io;
 
@@ -91,12 +91,12 @@ impl TupleHeader_DATA {
     //
     let header_bytes: &[u8] = bytes
       .get(..TupleHeader_SIZE_BYTES)
-      .ok_or_else(|| err_incomplete_header(p!(LFL5ae4LgP), bytes.len()))?;
+      .ok_or_else(|| err_incomplete_tuple_header(p!(LFL5ae4LgP), bytes.len(), TupleHeader_SIZE_BYTES))?;
     let encoded: Self = bytemuck::checked::try_pod_read_unaligned(header_bytes)
-      .map_err(|error: bytemuck::checked::CheckedCastError| err_invalid_header(p!(TYSifsM2Sa), error))?;
+      .map_err(|error: bytemuck::checked::CheckedCastError| err_invalid_tuple_header(p!(TYSifsM2Sa), error, TupleHeader_SIZE_BYTES))?;
     let header: Self = encoded.convert_byte_order(order);
     if header.flags.reserved() != 0 {
-      return Err(err_reserved_flags(p!(NLPwtat9W4), header.flags.reserved()));
+      return Err(err_tuple_header_reserved_flags(p!(NLPwtat9W4), header.flags.reserved()));
     }
     Ok(header)
   }
@@ -106,48 +106,6 @@ impl TupleHeader_DATA {
     let encoded: Self = self.convert_byte_order(order);
     bytes[..TupleHeader_SIZE_BYTES].copy_from_slice(bytemuck::bytes_of(&encoded));
   }
-}
-
-fn err_incomplete_header(place_id: db7_err::PlaceId, actual_size: usize) -> io::Error {
-  //
-  db7_err::with_parameters(
-    invalid(
-      place_id,
-      db7_err::ErrorCode::IncompleteRowVersionHeader,
-      "incomplete row version header",
-    ),
-    [
-      db7_err::ErrorParameter::Unsigned { name: "actual_size", value: actual_size as u64 },
-      db7_err::ErrorParameter::Unsigned { name: "expected_size", value: TupleHeader_SIZE_BYTES as u64 },
-    ],
-  )
-}
-
-fn err_invalid_header(place_id: db7_err::PlaceId, error: bytemuck::checked::CheckedCastError) -> io::Error {
-  //
-  db7_err::with_parameter(
-    db7_err::reclassify(
-      place_id,
-      db7_err::ErrorCode::InvalidRowVersionHeader,
-      io::ErrorKind::InvalidData,
-      "invalid row version header",
-      io::Error::new(io::ErrorKind::InvalidData, error.to_string()),
-    ),
-    db7_err::ErrorParameter::Unsigned { name: "header_size", value: TupleHeader_SIZE_BYTES as u64 },
-  )
-}
-
-fn err_reserved_flags(place_id: db7_err::PlaceId, reserved_flags: u8) -> io::Error {
-  //
-  db7_err::with_parameter(
-    invalid(place_id, db7_err::ErrorCode::InvalidRowVersionHeader, "invalid row version header"),
-    db7_err::ErrorParameter::Unsigned { name: "reserved_flags", value: reserved_flags.into() },
-  )
-}
-
-fn invalid(place_id: db7_err::PlaceId, code: db7_err::ErrorCode, message: &'static str) -> io::Error {
-  //
-  db7_err::new(place_id, code, io::ErrorKind::InvalidData, message)
 }
 
 #[cfg(test)]

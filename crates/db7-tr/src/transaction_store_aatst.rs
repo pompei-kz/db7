@@ -54,10 +54,7 @@ async fn packs_states_and_parents_and_reopens_without_reusing_ids() -> io::Resul
 
   let unissued_error: io::Error = active_before_issue.unwrap_err();
   let unissued_detail: &db7_err::DbError = db7_err::find_db_error(&unissued_error).unwrap();
-  assert_eq!(
-    unissued_detail.code(),
-    db7_err::ErrorCode::TransactionIdIsNotIssuedInTheCurrentEpoch
-  );
+  assert_eq!(unissued_detail.code(), db7_err::ErrorCode::TransactionIdIsNotIssuedInTheCurrentEpoch);
   assert!(
     unissued_detail
       .parameters()

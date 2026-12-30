@@ -2,7 +2,9 @@
 //!
 //! Использует две копии метаданных с поколениями и контрольными суммами.
 
-use db7_err::p;
+use db7_err::{
+  err_no_valid_transaction_metadata_copy, err_tr_meta_write, err_transaction_meta_generation_epoch, err_transaction_meta_slot_offset, p,
+};
 
 use std::io;
 
@@ -105,24 +107,11 @@ pub(crate) fn store(file: &dyn StorageFile, meta: TransactionMeta) -> io::Result
   file
     .write_all_at(meta.generation % 2 * SLOT_STRIDE, bytemuck::bytes_of(&record))
     .map_err(|error: io::Error| {
-      db7_err::with_parameters(
-        db7_err::with_place(p!(thhk7zszbT), error),
-        [
-          db7_err::ErrorParameter::Unsigned { name: "generation", value: meta.generation },
-          db7_err::ErrorParameter::Unsigned { name: "offset", value: meta.generation % 2 * SLOT_STRIDE },
-          db7_err::ErrorParameter::Unsigned { name: "epoch", value: meta.epoch.into() },
-        ],
-      )
+      err_tr_meta_write(p!(thhk7zszbT), error, meta.generation, meta.generation % 2 * SLOT_STRIDE, meta.epoch.into())
     })?;
-  file.sync_all().map_err(|error: io::Error| {
-    db7_err::with_parameters(
-      db7_err::with_place(p!(geQxyCdTV5), error),
-      [
-        db7_err::ErrorParameter::Unsigned { name: "generation", value: meta.generation },
-        db7_err::ErrorParameter::Unsigned { name: "epoch", value: meta.epoch.into() },
-      ],
-    )
-  })
+  file
+    .sync_all()
+    .map_err(|error: io::Error| err_transaction_meta_generation_epoch(p!(geQxyCdTV5), error, meta.generation, meta.epoch.into()))
 }
 
 pub(crate) fn load(file: &dyn StorageFile) -> io::Result<TransactionMeta> {
@@ -133,31 +122,16 @@ pub(crate) fn load(file: &dyn StorageFile) -> io::Result<TransactionMeta> {
     .into_iter()
     .flatten()
     .max_by_key(|meta: &TransactionMeta| meta.generation)
-    .ok_or_else(|| {
-      db7_err::with_parameter(
-        db7_err::new(
-          p!(xvVz2SrgcJ),
-          db7_err::ErrorCode::NoValidTransactionMetadataCopy,
-          io::ErrorKind::InvalidData,
-          "no valid transaction metadata copy",
-        ),
-        db7_err::ErrorParameter::Unsigned { name: "copies_checked", value: 2 },
-      )
-    })
+    .ok_or_else(|| err_no_valid_transaction_metadata_copy(p!(xvVz2SrgcJ), 2))
 }
 
 fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<TransactionMeta>> {
   //
   let mut bytes: [u8; SLOT_BYTES] = [0; SLOT_BYTES];
-  match file.read_exact_at(slot * SLOT_STRIDE, &mut bytes).map_err(|error: io::Error| {
-    db7_err::with_parameters(
-      db7_err::with_place(p!(FkBy6E5oK9), error),
-      [
-        db7_err::ErrorParameter::Unsigned { name: "slot", value: slot },
-        db7_err::ErrorParameter::Unsigned { name: "offset", value: slot * SLOT_STRIDE },
-      ],
-    )
-  }) {
+  match file
+    .read_exact_at(slot * SLOT_STRIDE, &mut bytes)
+    .map_err(|error: io::Error| err_transaction_meta_slot_offset(p!(FkBy6E5oK9), error, slot, slot * SLOT_STRIDE))
+  {
     Ok(()) => (),
     Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
     Err(error) => return Err(error),
@@ -173,12 +147,7 @@ fn read_slot(file: &dyn StorageFile, slot: u64) -> io::Result<Option<Transaction
   if options.validate(usize::MAX).is_err() {
     return Ok(None);
   }
-  Ok(Some(TransactionMeta {
-    options,
-    epoch: data.epoch,
-    last: TransactionShortId::new(data.last),
-    generation: data.generation,
-  }))
+  Ok(Some(TransactionMeta { options, epoch: data.epoch, last: TransactionShortId::new(data.last), generation: data.generation }))
 }
 
 #[cfg(test)]

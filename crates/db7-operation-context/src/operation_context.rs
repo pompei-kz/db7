@@ -2,7 +2,13 @@
 //!
 //! Ведёт логическую транзакцию, лениво выдаёт короткие ID и изменяет строки через версии кортежей.
 
-use db7_err::p;
+use db7_err::{
+  err_close_nested_transactions_before_committing, err_no_current_transaction, err_no_current_transaction_2,
+  err_no_open_subtransaction_at_top_of_scope_stack, err_no_usable_transaction_in_operation_context,
+  err_operation_context_closed_or_already_has_transaction, err_row_version_already_modified, err_row_version_is_not_visible,
+  err_savepoint_name_is_empty, err_snapshot_id_exhausted, err_snapshot_is_closed_or_belongs_to_another_context, err_unknown_savepoint,
+  err_unknown_table, err_unknown_table_2, p,
+};
 
 use std::{collections::BTreeSet, io, sync::Arc};
 
@@ -72,11 +78,7 @@ impl OperationContext {
   pub fn begin_transaction(&mut self) -> io::Result<()> {
     //
     if self.closed || !self.scopes.is_empty() {
-      return Err(self.with_context(input(
-        p!(gnaqvsVJKv),
-        db7_err::ErrorCode::OperationContextClosedOrAlreadyHasTransaction,
-        "operation context is closed or already has a transaction",
-      )));
+      return Err(self.with_context(err_operation_context_closed_or_already_has_transaction(p!(gnaqvsVJKv))));
     }
     self.scopes.push(Scope { id: None, savepoint: None });
     Ok(())
@@ -98,12 +100,7 @@ impl OperationContext {
       oldest = Some(id);
     }
     let id: SnapshotId = state.next_snapshot;
-    state.next_snapshot = id.checked_add(1).ok_or_else(|| {
-      db7_err::with_parameter(
-        db7_err::other(p!(aFJPPZs6Fm), db7_err::ErrorCode::SnapshotIdExhausted, "snapshot ID exhausted"),
-        db7_err::ErrorParameter::Unsigned { name: "snapshot_id", value: id },
-      )
-    })?;
+    state.next_snapshot = id.checked_add(1).ok_or_else(|| err_snapshot_id_exhausted(p!(aFJPPZs6Fm), id))?;
     let snapshot: Snapshot = Snapshot {
       id,
       owner_context_id: self.id,
@@ -206,11 +203,7 @@ impl OperationContext {
     let mut state: async_lock::MutexGuard<'_, DatabaseState> = database.state.lock().await;
     self.check_active(&state)?;
     if self.scopes.iter().skip(1).any(|scope: &Scope| scope.savepoint.is_none()) {
-      return Err(self.with_context(input(
-        p!(JRzu6pbuI1),
-        db7_err::ErrorCode::CloseNestedTransactionsBeforeCommitting,
-        "close nested transactions before committing",
-      )));
+      return Err(self.with_context(err_close_nested_transactions_before_committing(p!(JRzu6pbuI1))));
     }
     if let Some(root) = self.transaction_id() {
       self.rollback_only = true;
@@ -233,11 +226,7 @@ impl OperationContext {
   pub async fn abort_transaction(&mut self) -> io::Result<()> {
     //
     if self.scopes.is_empty() {
-      return Err(self.with_context(input(
-        p!(oDHYZfcP8M),
-        db7_err::ErrorCode::NoCurrentTransaction,
-        "no current transaction",
-      )));
+      return Err(self.with_context(err_no_current_transaction_2(p!(oDHYZfcP8M))));
     }
     let database: Arc<OperationDatabase> = self.database.clone();
     let mut state: async_lock::MutexGuard<'_, DatabaseState> = database.state.lock().await;
@@ -275,10 +264,7 @@ impl OperationContext {
     //
     let name: String = name.into();
     if name.is_empty() {
-      return Err(self.with_context(db7_err::with_parameter(
-        input(p!(Om2KNHtW6E), db7_err::ErrorCode::SavepointNameIsEmpty, "savepoint name is empty"),
-        db7_err::ErrorParameter::Text { name: "savepoint", value: name },
-      )));
+      return Err(self.with_context(err_savepoint_name_is_empty(p!(Om2KNHtW6E), name)));
     }
     self.push_scope(Some(name)).await
   }
@@ -293,12 +279,7 @@ impl OperationContext {
       .scopes
       .iter()
       .rposition(|scope: &Scope| scope.savepoint.as_deref() == Some(name))
-      .ok_or_else(|| {
-        self.with_context(db7_err::with_parameter(
-          input(p!(NSqGEQbF7d), db7_err::ErrorCode::UnknownSavepoint, "unknown savepoint"),
-          db7_err::ErrorParameter::Text { name: "savepoint", value: name.to_owned() },
-        ))
-      })?;
+      .ok_or_else(|| self.with_context(err_unknown_savepoint(p!(NSqGEQbF7d), name.to_owned())))?;
     self.rollback_only = true;
     for scope in self.scopes[index..].iter().rev() {
       if let Some(id) = scope.id {
@@ -334,14 +315,7 @@ impl OperationContext {
     let mut state: async_lock::MutexGuard<'_, DatabaseState> = database.state.lock().await;
     self.check_active(&state)?;
     if self.scopes.len() < 2 || self.scopes.last().is_some_and(|scope: &Scope| scope.savepoint.is_some()) {
-      return Err(self.with_context(db7_err::with_parameter(
-        input(
-          p!(rYMEMS0SIk),
-          db7_err::ErrorCode::NoOpenSubtransactionAtTopOfScopeStack,
-          "no open subtransaction at the top of the scope stack",
-        ),
-        db7_err::ErrorParameter::Text { name: "requested_state", value: format!("{result:?}") },
-      )));
+      return Err(self.with_context(err_no_open_subtransaction_at_top_of_scope_stack(p!(rYMEMS0SIk), format!("{result:?}"))));
     }
     self.rollback_only = true;
     if let Some(id) = self.scopes.last().and_then(|scope: &Scope| scope.id) {
@@ -368,13 +342,7 @@ impl OperationContext {
       };
       parent = Some(id);
     }
-    parent.ok_or_else(|| {
-      self.with_context(input(
-        p!(bg6xsXU1hq),
-        db7_err::ErrorCode::NoCurrentTransaction,
-        "no current transaction",
-      ))
-    })
+    parent.ok_or_else(|| self.with_context(err_no_current_transaction(p!(bg6xsXU1hq))))
   }
 
   fn check_active(&self, state: &DatabaseState) -> io::Result<()> {
@@ -387,14 +355,7 @@ impl OperationContext {
         .transaction_id()
         .is_some_and(|id: TransactionShortId| state.roots.get(&id) != Some(&self.id))
     {
-      return Err(self.with_context(db7_err::with_parameter(
-        input(
-          p!(mBGhn6Vb8w),
-          db7_err::ErrorCode::NoUsableTransactionInOperationContext,
-          "no usable transaction in operation context",
-        ),
-        db7_err::ErrorParameter::Boolean { name: "revoked", value: state.revoked.contains(&self.id) },
-      )));
+      return Err(self.with_context(err_no_usable_transaction_in_operation_context(p!(mBGhn6Vb8w), state.revoked.contains(&self.id))));
     }
     Ok(())
   }
@@ -407,14 +368,7 @@ impl OperationContext {
       .get(&id)
       .filter(|snapshot: &&Snapshot| snapshot.owner_context_id == self.id)
       .ok_or_else(|| {
-        let mut error: io::Error = self.with_context(db7_err::with_parameter(
-          input(
-            p!(qQzMwpaLWk),
-            db7_err::ErrorCode::SnapshotIsClosedOrBelongsToAnotherContext,
-            "snapshot is closed or belongs to another context",
-          ),
-          db7_err::ErrorParameter::Unsigned { name: "snapshot_id", value: id },
-        ));
+        let mut error: io::Error = self.with_context(err_snapshot_is_closed_or_belongs_to_another_context(p!(qQzMwpaLWk), id));
         if let Some(snapshot) = state.snapshots.get(&id) {
           error = db7_err::with_parameter(
             error,
@@ -436,30 +390,13 @@ impl OperationContext {
     let snapshot: &Snapshot = self.get_snapshot(state, snapshot)?;
     let (header, _): (TupleHeader_DATA, Vec<u8>) = table(state, data_line_id)?.read(address).await?;
     if !visibility::visible(&state.transactions, snapshot, self.transaction_id(), header).await? {
-      return Err(self.with_row_context(
-        input(
-          p!(KmljupSL7b),
-          db7_err::ErrorCode::RowVersionIsNotVisible,
-          "row version is not visible",
-        ),
-        snapshot.id,
-        data_line_id,
-        address,
-      ));
+      return Err(self.with_row_context(err_row_version_is_not_visible(p!(KmljupSL7b)), snapshot.id, data_line_id, address));
     }
     if let Some(id) = header.invalidated_by_transaction_id {
       let outcome: Outcome = visibility::outcome(&state.transactions, id).await?;
       if outcome.state != TransactionState::Aborted {
         return Err(self.with_row_context(
-          db7_err::with_parameter(
-            db7_err::new(
-              p!(d8Iu6lqvba),
-              db7_err::ErrorCode::RowVersionAlreadyModified,
-              io::ErrorKind::WouldBlock,
-              "row version already modified",
-            ),
-            db7_err::ErrorParameter::Unsigned { name: "conflicting_transaction_id", value: id.get().into() },
-          ),
+          err_row_version_already_modified(p!(d8Iu6lqvba), id.get().into()),
           snapshot.id,
           data_line_id,
           address,
@@ -510,25 +447,16 @@ impl OperationContext {
 
 fn table(state: &DatabaseState, id: DataLineId) -> io::Result<&PhysicalTable> {
   //
-  state.tables.get(&id).ok_or_else(|| {
-    db7_err::with_parameter(
-      input(p!(OUWC8owRGO), db7_err::ErrorCode::UnknownTable, "unknown table"),
-      db7_err::ErrorParameter::Unsigned { name: "table_id", value: id.get().into() },
-    )
-  })
+  state
+    .tables
+    .get(&id)
+    .ok_or_else(|| err_unknown_table_2(p!(OUWC8owRGO), id.get().into()))
 }
 
 fn table_mut(state: &mut DatabaseState, id: DataLineId) -> io::Result<&mut PhysicalTable> {
   //
-  state.tables.get_mut(&id).ok_or_else(|| {
-    db7_err::with_parameter(
-      input(p!(OXAwGHsLEJ), db7_err::ErrorCode::UnknownTable, "unknown table"),
-      db7_err::ErrorParameter::Unsigned { name: "table_id", value: id.get().into() },
-    )
-  })
-}
-
-fn input(place_id: db7_err::PlaceId, code: db7_err::ErrorCode, message: &'static str) -> io::Error {
-  //
-  db7_err::new(place_id, code, io::ErrorKind::InvalidInput, message)
+  state
+    .tables
+    .get_mut(&id)
+    .ok_or_else(|| err_unknown_table(p!(OXAwGHsLEJ), id.get().into()))
 }

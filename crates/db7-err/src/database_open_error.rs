@@ -20,24 +20,25 @@ pub enum DatabaseOpenError {
 
 impl DatabaseOpenError {
   /// Преобразует ошибку обращения к корневому каталогу БД.
-  pub fn root(place_id: PlaceId, error: io::Error) -> Self {
+  pub fn err_root(place_id: PlaceId, error: io::Error) -> Self {
     //
     match error.kind() {
       io::ErrorKind::NotFound => Self::RootNotFound(
         place_id,
-        DbError::with_context(ErrorCode::DatabaseRootNotFound, place_id, "database root not found", error).into_io(io::ErrorKind::NotFound),
+        DbError::err_with_context(ErrorCode::DatabaseRootNotFound, place_id, "database root not found", error)
+          .into_io(io::ErrorKind::NotFound),
       ),
       _ => Self::Other(place_id, error),
     }
   }
 
   /// Преобразует ошибку чтения метаданных БД.
-  pub fn metadata(place_id: PlaceId, error: io::Error) -> Self {
+  pub fn err_metadata(place_id: PlaceId, error: io::Error) -> Self {
     //
     match error.kind() {
       io::ErrorKind::NotFound => Self::MetadataNotFound(
         place_id,
-        DbError::with_context(ErrorCode::DatabaseMetadataNotFound, place_id, "database metadata not found", error)
+        DbError::err_with_context(ErrorCode::DatabaseMetadataNotFound, place_id, "database metadata not found", error)
           .into_io(io::ErrorKind::NotFound),
       ),
       _ => Self::Other(place_id, error),

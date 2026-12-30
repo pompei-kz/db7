@@ -117,10 +117,7 @@ async fn writes_and_reads_packed_tuples_and_rejects_nonempty_release() -> io::Re
     let table: PhysicalTable = PhysicalTable::open(fs.directory(), DataLineId::new(75), cache).await?;
     let (count, tuples): (usize, [Option<Vec<u8>>; 4]) = table
       .read_segment(Data, index, |segment: crate::Segment<'_>| {
-        (
-          segment.tuple_count(),
-          [0, 1, 2, 3].map(|i: usize| segment.tuple(i).map(<[u8]>::to_vec)),
-        )
+        (segment.tuple_count(), [0, 1, 2, 3].map(|i: usize| segment.tuple(i).map(<[u8]>::to_vec)))
       })
       .await?;
     //
@@ -232,10 +229,7 @@ fn metadata_preserves_byte_order_codes() -> io::Result<()> {
 
   assert_eq!(little[10], 0);
   assert_eq!(big[10], 1);
-  assert_eq!(
-    super::DataLineMeta::decode(little)?.data_byte_order,
-    db7_common::ByteOrder::LittleEndian
-  );
+  assert_eq!(super::DataLineMeta::decode(little)?.data_byte_order, db7_common::ByteOrder::LittleEndian);
   assert_eq!(super::DataLineMeta::decode(big)?.data_byte_order, db7_common::ByteOrder::BigEndian);
 
   assert_eq!(error.kind(), io::ErrorKind::InvalidData);
